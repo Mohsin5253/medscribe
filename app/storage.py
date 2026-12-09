@@ -79,9 +79,13 @@ MIGRATIONS = {
     ("users", "vocabulary"): "ALTER TABLE users ADD COLUMN vocabulary TEXT NOT NULL DEFAULT '[]'",
     ("users", "profile"): "ALTER TABLE users ADD COLUMN profile TEXT NOT NULL DEFAULT '{}'",
     ("sessions", "patient"): "ALTER TABLE sessions ADD COLUMN patient TEXT NOT NULL DEFAULT '{}'",
+    ("sessions", "follow_up_of"): (
+        "ALTER TABLE sessions ADD COLUMN follow_up_of TEXT REFERENCES sessions(id) ON DELETE SET NULL"
+    ),
     ("sessions", "kind"): "ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'consultation'",
     ("segments", "speaker"): "ALTER TABLE segments ADD COLUMN speaker TEXT NOT NULL DEFAULT ''",
     ("segments", "translation"): "ALTER TABLE segments ADD COLUMN translation TEXT NOT NULL DEFAULT ''",
+    ("segments", "dictated_at"): "ALTER TABLE segments ADD COLUMN dictated_at TEXT",
 }
 POST_MIGRATION = "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, created_at)"
 
@@ -225,13 +229,14 @@ class Store:
 
     # ------------------------------------------------------------------ consultations
     def create_session(self, user_id: str | None = None, kind: str = "consultation",
-                       patient: PatientDetails | None = None) -> str:
+                       patient: PatientDetails | None = None, follow_up_of: str | None = None) -> str:
         sid = uuid.uuid4().hex[:16]
         patient = patient or PatientDetails()
         with self._lock, self._conn:
             self._conn.execute(
-                "INSERT INTO sessions (id, created_at, user_id, kind, patient, title) VALUES (?, ?, ?, ?, ?, ?)",
-                (sid, now_iso(), user_id, kind, patient.model_dump_json(), patient.name),
+                "INSERT INTO sessions (id, created_at, user_id, kind, patient, title, follow_up_of) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (sid, now_iso(), user_id, kind, patient.model_dump_json(), patient.name, follow_up_of),
             )
         return sid
 
@@ -246,10 +251,13 @@ class Store:
     def add_segment(self, session_id: str, seg: TranscriptSegment) -> int:
         with self._lock, self._conn:
             cur = self._conn.execute(
-                """INSERT INTO segments (session_id, start, end, text, raw_text, speaker, translation)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (session_id, seg.start, seg.end, seg.text, seg.raw_text or seg.text, seg.speaker, seg.translation),
+                """INSERT INTO segments (session_id, start, end, text, raw_text, speaker, translation, dictated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (session_id, seg.start, seg.end, seg.text, seg.raw_text or seg.text, seg.speaker, seg.translation,
+                 now_iso() if seg.speaker == "clinician" else None),
             )
+            if seg.speaker == "clinician":
+                self._conn.execute("UPDATE sessions SET summary_reviewed = 0 WHERE id = ?", (session_id,))
         return int(cur.lastrowid)
 
     def update_segment_text(self, segment_id: int, text: str, expected: str | None = None) -> bool:
@@ -331,6 +339,7 @@ class Store:
             summary=summary,
             summary_reviewed=bool(row["summary_reviewed"]),
             kind=row["kind"],
+            follow_up_of=row["follow_up_of"],
             patient=PatientDetails.model_validate(json.loads(row["patient"] or "{}")),
         )
 
@@ -371,7 +380,7 @@ class Store:
         with self._lock:
             row = self._conn.execute(
                 """SELECT coalesce(sum(g.end - g.start), 0) FROM segments g JOIN sessions s ON s.id = g.session_id
-                   WHERE s.user_id IS ? AND s.created_at >= ? AND g.speaker != 'assistant'""",
+                   WHERE s.user_id IS ? AND coalesce(g.dictated_at, s.created_at) >= ? AND g.speaker != 'assistant'""",
                 (user_id, since.isoformat(timespec="seconds")),
             ).fetchone()
         return float(row[0])

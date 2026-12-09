@@ -56,6 +56,10 @@
         <input id="title" type="text" maxlength="120" placeholder="Visit reason / title" aria-label="Session title" class="grow" />
         <button id="deleteSession" class="ghost danger" title="Delete this session">Delete</button>
       </div>
+      <div id="interviewRevisit" class="session-bar" aria-label="Repeat patient interview" hidden>
+        <button id="interviewFollowUp" type="button" class="ghost">Follow up on same concern</button>
+        <button id="interviewNewConcern" type="button" class="ghost">Interview for a new concern</button>
+      </div>
       <div id="level" class="level" aria-hidden="true"><div id="levelBar"></div></div>
       <div id="transcript" class="transcript" aria-live="polite">
         <p class="placeholder">Press <b>Start recording</b> and speak naturally. Text appears after each pause; click any line to correct it.</p>
@@ -70,7 +74,7 @@
           <button id="edit" class="ghost" disabled>Edit</button>
           <button id="approve" class="ghost" disabled title="Mark the note as reviewed without changes">Approve</button>
           <button id="copy" class="ghost" disabled>Copy</button>
-          <button id="pdf" class="ghost" disabled title="Clinic report, saved under the patient's name">⬇ PDF</button>
+          <button id="pdf" class="ghost" disabled>⬇ PDF</button>
           <button id="export" class="ghost" disabled>Export .md</button>
         </div>
       </div>
@@ -190,10 +194,9 @@
         </div>
 
         <form id="ivForm" class="iv-step" novalidate>
-          <p class="muted">The assistant asks the patient what is happening, a few follow-up questions, and then
-            prepares a pre-consultation report for the doctor.</p>
-          <label class="field">Patient name <small>as it should appear on the report</small>
-            <input id="ivName" maxlength="120" autocomplete="off" required /></label>
+          <p id="ivPurpose" class="muted"></p>
+          <label class="field">Patient name <small>optional</small>
+            <input id="ivName" maxlength="120" autocomplete="off" /></label>
           <div class="grid3">
             <label class="field">Age <input id="ivAge" maxlength="20" autocomplete="off" /></label>
             <label class="field">Sex
@@ -244,7 +247,8 @@
           <p id="ivResultText" class="iv-result"></p>
           <div class="iv-actions">
             <button type="button" id="ivPdf" class="primary big" disabled>⬇ Download PDF report</button>
-            <button type="button" id="ivOpen" class="ghost">Review &amp; complete report</button>
+            <button type="button" id="ivDictate" class="ghost" disabled>Dictate clinician findings</button>
+            <button type="button" id="ivOpen" class="ghost">Review report</button>
             <button type="button" id="ivAgain" class="ghost" disabled>Start another patient interview</button>
           </div>
         </div>

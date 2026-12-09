@@ -156,6 +156,88 @@ def test_report_pdf_is_named_after_the_patient(fakes, store):
         assert "report_download" in [e["action"] for e in c.get("/api/audit").json()]
 
 
+
+
+def test_follow_up_uses_previous_concern_without_copying_old_answers_to_new_report(fakes, store):
+    transcriber, summarizer = fakes
+    interviewer = FakeInterviewer()
+    with build_client(fakes, store, interviewer=interviewer) as c, build_client(fakes, store) as other:
+        sign_up(c, email="first@example.com")
+        sign_up(other, email="other@example.com")
+        transcriber.replies = ["Old concern was cough"]
+        sid, _ = interview(c, [tone(1.5)])
+        original = c.get(f"/api/sessions/{sid}").json()
+        follow_url = f"/ws/transcribe?mode=interview&follow_up_of={sid}"
+        with other.websocket_connect(follow_url) as ws:
+            assert ws.receive_json()["message"] == "Previous interview not found."
+        transcriber.replies = ["The cough is better today"]
+        with c.websocket_connect(follow_url) as ws:
+            fresh = ws.receive_json()["session_id"]
+            assert fresh != sid
+            follow = c.get(f"/api/sessions/{fresh}").json()
+            assert follow["follow_up_of"] == sid and follow["patient"] == original["patient"]
+            assert not follow["segments"] and follow["summary"] is None
+            opening_reply = c.post(f"/api/sessions/{fresh}/interview", json={}).json()
+            assert "last interview" in opening_reply["question"]
+            ws.send_bytes(tone(1.5))
+            ws.send_json({"type": "flush"})
+            while ws.receive_json()["type"] != "flushed":
+                pass
+            c.post(f"/api/sessions/{fresh}/interview", json={"at": 3})
+            assert "Previous-visit concern, context only: \"Old concern was cough\"" in interviewer.conversations[-1]
+            ws.send_json({"type": "stop"})
+            while ws.receive_json()["type"] != "done":
+                pass
+        assert c.post(f"/api/sessions/{fresh}/summary").status_code == 200
+        assert "The cough is better today" in summarizer.last_transcript
+        assert "Old concern was cough" not in summarizer.last_transcript
+        assert c.get(f"/api/sessions/{sid}").json() == original
+        with c.websocket_connect("/ws/transcribe?mode=interview") as ws:
+            unrelated = ws.receive_json()["session_id"]
+            assert c.get(f"/api/sessions/{unrelated}").json()["follow_up_of"] is None
+            new_opening = c.post(f"/api/sessions/{unrelated}/interview", json={}).json()
+            assert "What is happening to you?" in new_opening["question"]
+            ws.send_json({"type": "stop"})
+            assert ws.receive_json()["session_id"] is None
+
+
+def test_clinician_dictation_updates_the_same_interview_report(fakes, store):
+    class DictationSummarizer:
+        def summarize(self, transcript):
+            if "Clinician: " in transcript:
+                return ClinicalSummary(assessment="Clinician's documented assessment",
+                                       vital_signs={"heart_rate": {"reading": "84 bpm"}})
+            return ClinicalSummary(assessment="Unsupported intake assessment")
+
+    with build_client((fakes[0], DictationSummarizer()), store) as c:
+        sign_up(c)
+        sid, _ = interview(c, [tone(1.5)])
+        initial = c.post(f"/api/sessions/{sid}/summary").json()
+        assert initial["assessment"] == "Pending clinician assessment"
+        c.put(f"/api/sessions/{sid}/summary", json={"summary": initial})
+        ws_url = f"/ws/transcribe?mode=clinician&session_id={sid}"
+        with c.websocket_connect(ws_url) as ws:
+            assert ws.receive_json()["session_id"] == sid
+            ws.send_bytes(silence(0.5))
+            ws.send_json({"type": "stop"})
+            assert ws.receive_json()["session_id"] is None
+        assert c.get(f"/api/sessions/{sid}").json()["summary_reviewed"]
+        with c.websocket_connect(ws_url) as ws:
+            assert ws.receive_json()["session_id"] == sid
+            ws.send_bytes(tone(1.5))
+            ws.send_json({"type": "stop"})
+            assert ws.receive_json()["speaker"] == "clinician"
+            assert ws.receive_json()["session_id"] == sid
+        saved = c.get(f"/api/sessions/{sid}").json()
+        assert not saved["summary_reviewed"]
+        assert saved["segments"][-1]["start"] >= saved["segments"][-2]["end"]
+        assert len(c.get("/api/sessions").json()) == 1
+        updated = c.post(f"/api/sessions/{sid}/summary").json()
+        assert updated["assessment"] == "Clinician's documented assessment"
+        assert updated["vital_signs"]["heart_rate"]["reading"] == "84 bpm"
+        assert c.get(f"/api/sessions/{sid}/report.pdf").content.startswith(b"%PDF")
+
+
 def test_report_is_private(fakes, store):
     with build_client(fakes, store) as alice, build_client(fakes, store) as bob:
         sign_up(alice, email="alice@example.com")
@@ -164,6 +246,8 @@ def test_report_is_private(fakes, store):
         alice.post(f"/api/sessions/{sid}/summary")
         assert bob.get(f"/api/sessions/{sid}/report.pdf").status_code == 404
         assert bob.post(f"/api/sessions/{sid}/interview", json={}).status_code == 404
+        with bob.websocket_connect(f"/ws/transcribe?mode=clinician&session_id={sid}") as ws:
+            assert ws.receive_json()["message"] == "Interview session not found."
         assert bob.patch(f"/api/sessions/{sid}", json={"patient": {"name": "x"}}).status_code == 404
 
 

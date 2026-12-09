@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Protocol
 
 from pydantic import ValidationError
@@ -27,7 +28,8 @@ or use "Not mentioned", [] or {} as appropriate.
 
 - Record only information explicitly stated. Never invent diagnoses, test results, doses, ICD codes,
   findings, counselling, follow-up owners, dates or identifiers.
-- Use the patient’s own words for the chief complaint when available.
+- Use the patient’s own words for the chief complaint when available. Fill patient_name only when
+  explicitly identified as the patient's name. Do not copy a clinician's or relative's name.
 - Keep patient-reported symptoms and home measurements in the history. Put only clinician-observed
   or clinician-measured findings in clinical examination and vital_signs. Include units when stated.
 - Set a result flag only when stated by the clinician or source. Otherwise use "Not assessed".
@@ -35,7 +37,11 @@ or use "Not mentioned", [] or {} as appropriate.
 - Keep current medications distinct from medications newly prescribed. Record duration only if stated.
 - Use assessment for the stated primary assessment and preserve its certainty. Record differential and
   ruled-out diagnoses separately, with reasoning if stated.
-- Use plan for documented actions that do not fit the dedicated treatment or follow-up fields.
+- Map explicitly dictated exam findings by body system to physical_examination. Put the follow-up
+  interval in follow_up, even if the clinician describes it as part of the plan. Use plan for actions
+  that do not fit a dedicated treatment or follow-up field.
+- Use history_status.prescribed_medications="none_reported" only if a clinician explicitly states
+  no medication was prescribed for this visit. An empty medication list alone does not establish this.
 - Red flags and urgent care instructions must come from the encounter. Distinguish explicitly
   reported urgent symptoms (reported_warning_signs) from symptoms the clinician advised the
   patient to monitor (red_flags).
@@ -51,6 +57,10 @@ or use "Not mentioned", [] or {} as appropriate.
   and follow-up details. Attribute unverified test details to the patient and keep exam findings separate.
 - Write clear clinical English, including from Hindi and Hinglish transcripts. Preserve uncertainty
   when a term or drug name is ambiguous.
+- Before returning the report, check every section against the transcript and recover any explicit
+  detail you missed, including facts stated late or in passing. If a clinician dictates a complete
+  exam or visit plan, populate each corresponding report field from the dictation. Never treat a
+  planned or suggested action as completed.
 
 Schema:
 """ + json.dumps(DRAFT_SCHEMA)
@@ -91,6 +101,19 @@ def parse_summary(raw: str) -> ClinicalSummary:
         raise SummaryError(f"Invalid summary JSON: {exc}") from exc
 
 
+def apply_explicit_no_prescription(summary: ClinicalSummary, transcript: str) -> None:
+    """Keep an explicit clinician statement even if the model leaves the prescription list empty."""
+    if summary.prescribed_medications or "prescribed_medications" in summary.history_status:
+        return
+    for line in transcript.splitlines():
+        if not line.startswith("Clinician: "):
+            continue
+        for sentence in re.split(r"[.!?।]+", line.removeprefix("Clinician: ")):
+            if re.fullmatch(r"no medications?(?: (?:was|were))? prescribed", sentence.strip(), re.IGNORECASE):
+                summary.history_status["prescribed_medications"] = "none_reported"
+                return
+
+
 class GroqSummarizer:
     def __init__(self, api_key: str, model: str, temperature: float = 0.1, client: object | None = None):
         if client is None:
@@ -120,7 +143,9 @@ class GroqSummarizer:
                 ],
             )
             try:
-                return parse_summary(response.choices[0].message.content or "")
+                summary = parse_summary(response.choices[0].message.content or "")
+                apply_explicit_no_prescription(summary, transcript)
+                return summary
             except SummaryError as exc:
                 log.warning("Summary attempt %d failed: %s", attempt + 1, exc)
                 last_error = exc

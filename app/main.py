@@ -46,6 +46,7 @@ from .interview import (
     InterviewRequest,
     closing,
     first_name,
+    line,
     next_reply,
 )
 from .report import build_report, report_date, report_filename, report_markdown
@@ -512,10 +513,16 @@ def create_app(
         summary_limiter.hit(user.id)
         started = time.perf_counter()
         transcript = session.transcript
+        intake_only = session.kind == "interview" and not any(s.speaker == "clinician" for s in session.segments)
         if session.kind == "interview":
             p = session.patient
             who = ", ".join(x for x in [p.age and f"age {p.age}", p.sex] if x)
-            transcript = INTERVIEW_NOTE + (f"[Patient: {who}]\n" if who else "") + session.intake_transcript()
+            instructions = INTERVIEW_NOTE if intake_only else (
+                "[Intake followed by clinician dictation. Use Clinician: lines to document the examination, "
+                "assessment and plan explicitly stated. Attribute Patient: answers to the patient. Do not infer "
+                "clinical findings or decisions from patient answers or assistant questions.]\n"
+            )
+            transcript = instructions + (f"[Patient: {who}]\n" if who else "") + session.intake_transcript()
         try:
             summary = await run_in_threadpool(llm.summarize, transcript)
         except SummaryError as exc:
@@ -530,6 +537,9 @@ def create_app(
             summary.date_of_birth = session.patient.date_of_birth or summary.date_of_birth
             summary.occupation = session.patient.occupation or summary.occupation
             summary.requested_by = session.patient.requested_by or summary.requested_by
+            if summary.reason_for_report.strip() in {"", NOT_MENTIONED}:
+                summary.reason_for_report = "Pre-consultation patient intake for clinician review."
+        if intake_only:
             summary.vital_signs = {}
             summary.vitals_and_findings = []
             summary.general_appearance = NOT_MENTIONED
@@ -540,10 +550,9 @@ def create_app(
             summary.differential_diagnoses = []
             summary.ruled_out_diagnoses = []
             summary.clinical_reasoning = NOT_MENTIONED
-            if summary.reason_for_report.strip() in {"", NOT_MENTIONED}:
-                summary.reason_for_report = "Pre-consultation patient intake for clinician review."
             summary.plan = []
             summary.prescribed_medications = []
+            summary.history_status.pop("prescribed_medications", None)
         summary.report_date = report_date(settings.clinic_timezone)
         summary.signing_date = NOT_MENTIONED
         if store.get_profile(user.id).medicine_suggestions:
@@ -585,14 +594,27 @@ def create_app(
                     spoken = await run_in_threadpool(name_speller.spell, first_name(session.patient.name))
                 p = session.patient
                 about = ", ".join(x for x in [p.sex, p.age and f"age {p.age}"] if x)
-                conversation = ""
-                if asked:
-                    metadata = f"[Patient: {about}]\n" if about else ""
-                    conversation = metadata + session.intake_transcript(max_segments=32)
-                reply = await run_in_threadpool(
-                    next_reply, get_interviewer() if asked else None, conversation,
-                    max(0, len(asked) - 1), body.language, session.patient.name, trailing == 0, spoken,
-                )
+                previous = store.get_session(session.follow_up_of, user.id) if session.follow_up_of else None
+                if previous and not asked:
+                    reply = InterviewReply.of(line("follow_up", body.language, p.name, spoken))
+                else:
+                    conversation = ""
+                    if asked:
+                        metadata = f"[Patient: {about}]\n" if about else ""
+                        if previous and (
+                            not previous.patient.name or previous.patient.name.casefold() == p.name.casefold()
+                        ):
+                            concern = previous.summary.chief_complaint if previous.summary else ""
+                            if not concern or concern == NOT_MENTIONED:
+                                concern = next((s.text for s in previous.segments if s.speaker == "patient"), "")
+                            if concern:
+                                history = json.dumps(" ".join(concern.split())[:300], ensure_ascii=False)
+                                metadata += f"[Previous-visit concern, context only: {history}]\n"
+                        conversation = metadata + session.intake_transcript(max_segments=32)
+                    reply = await run_in_threadpool(
+                        next_reply, get_interviewer() if asked else None, conversation,
+                        max(0, len(asked) - 1), body.language, p.name, trailing == 0, spoken,
+                    )
             except HTTPException:
                 raise
             except Exception as exc:
@@ -699,10 +721,28 @@ def create_app(
             await ws.close(code=WS_QUOTA)
             return
 
+        mode = ws.query_params.get("mode")
+        interview = mode == "interview"
+        dictation = None
+        if mode == "clinician":
+            dictation = store.get_session(ws.query_params.get("session_id", ""), user.id)
+            if dictation is None or dictation.kind != "interview":
+                await ws.send_json({"type": "error", "message": "Interview session not found."})
+                await ws.close(code=WS_POLICY_VIOLATION)
+                return
+
+        previous = None
+        follow_up_of = ws.query_params.get("follow_up_of")
+        if interview and follow_up_of:
+            previous = store.get_session(follow_up_of, user.id)
+            if previous is None or previous.kind != "interview":
+                await ws.send_json({"type": "error", "message": "Previous interview not found."})
+                await ws.close(code=WS_POLICY_VIOLATION)
+                return
+
         recording_users.add(user.id)
         ip = security.client_ip(ws)
-        interview = ws.query_params.get("mode") == "interview"
-        speaker = "patient" if interview else ""
+        speaker = "patient" if interview else ("clinician" if dictation else "")
         # A Hindi interview: Whisper is locked to Hindi, and each answer is shown in English letters + English.
         hindi = interview and ws.query_params.get("lang") == "hi"
         # Interviews: the answer exactly as spoken, Whisper locked to the interview language, no AI polish.
@@ -710,7 +750,13 @@ def create_app(
         language = ("hi" if hindi else "en") if interview else (
             requested_language if requested_language in {"hi", "en"} else None
         )
-        session_id = store.create_session(user.id, kind="interview" if interview else "consultation")
+        session_id = dictation.id if dictation else store.create_session(
+            user.id, kind="interview" if interview else "consultation",
+            patient=previous.patient if previous else None,
+            follow_up_of=previous.id if previous else None,
+        )
+        recording_offset = max((s.end for s in dictation.segments), default=0.0) if dictation else 0.0
+        clinician_count = sum(s.speaker == "clinician" for s in dictation.segments) if dictation else 0
         store.audit(user.id, "recording_start", session_id, ip)
         log.info("Recording session %s started", session_id)
         segmenter = interview_segmenter(settings) if interview and segmenter_factory_is_default else segmenter_factory()
@@ -774,12 +820,13 @@ def create_app(
                     del context[:-40]
                     continue
                 first = vocab.apply(raw, terms)  # exact spelling of names and terms, immediately
-                item = TranscriptSegment(start=round(seg.start, 2), end=round(seg.end, 2), text=first, raw_text=raw,
+                item = TranscriptSegment(start=round(recording_offset + seg.start, 2),
+                                         end=round(recording_offset + seg.end, 2), text=first, raw_text=raw,
                                          speaker=speaker)
                 item.id = store.add_segment(session_id, item)
                 await send({"type": "segment", **item.model_dump()})
                 text = first
-                if cleaner is not None and not interview and language != "hi":
+                if cleaner is not None and not interview and not dictation and language != "hi":
                     polished = vocab.apply(await run_in_threadpool(cleaner.clean, first, prior, terms), terms)
                     # Skip the update if the clinician already corrected this line by hand.
                     if polished != first and store.update_segment_text(item.id, polished, expected=first):
@@ -839,8 +886,8 @@ def create_app(
                 recording_users.discard(user.id)
 
         # A recording with no speech is noise in the history; drop it.
-        kept = store.segment_count(session_id, speaker if interview else None) > 0
-        if not kept:
+        kept = store.segment_count(session_id, speaker or None) > clinician_count
+        if not kept and not dictation:
             store.delete_session(session_id, user.id)
         store.audit(user.id, "recording_end", session_id if kept else None, ip, "" if kept else "no speech")
         log.info("Recording session %s finished (%s)", session_id, "saved" if kept else "no speech, discarded")

@@ -110,6 +110,11 @@ Each clinician has their own account, and their patients are visible only to the
 - Anti-hallucination prompt: the model only uses facts stated in the transcript ("Not mentioned" otherwise)
 - Clinician review: edit any field, then save it as *reviewed* or approve it unchanged. Drafts and
   reviewed notes are labelled everywhere, including the export
+- Download an existing PDF directly, or use **Generate & download PDF** to draft and export a recorded session
+  in one step. After a patient interview, clinicians can optionally dictate findings and a plan into the
+  same session. MedScribe uses that dictation to update the report without retyping the details.
+- Open a saved interview in the Transcript panel to follow up on the same concern or interview the
+  patient about a new concern. Each visit saves its own transcript and report.
 - Session history with titles, search, delete, copy to clipboard and Markdown export
 
 **Accounts, privacy and security**

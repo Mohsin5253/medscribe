@@ -66,6 +66,16 @@ def test_summarizer_sends_json_mode_and_transcript():
     assert isinstance(s, ClinicalSummary)
 
 
+
+def test_summary_preserves_explicit_clinician_no_prescription():
+    client = FakeClient(['{}', '{}'])
+    summarizer = GroqSummarizer(api_key="", model="m", client=client)
+    note = summarizer.summarize("Clinician: No medication prescribed. Follow up in one week.")
+    assert note.history_status["prescribed_medications"] == "none_reported"
+    note = summarizer.summarize("Patient: No medication prescribed.")
+    assert "prescribed_medications" not in note.history_status
+
+
 def test_summarizer_retries_once_on_bad_json():
     client = FakeClient(["oops", json.dumps(VALID)])
     s = GroqSummarizer(api_key="", model="m", client=client).summarize("text")

@@ -22,11 +22,13 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     pName: $('pName'), pAge: $('pAge'), pSex: $('pSex'), pdf: $('pdf'),
     clinicForm: $('clinicForm'), clinicMsg: $('clinicMsg'), cName: $('cName'), cPhone: $('cPhone'),
     cAddress: $('cAddress'), cSuggest: $('cSuggest'), cEmail: $('cEmail'), cDoctor: $('cDoctor'), cDesignation: $('cDesignation'), cQual: $('cQual'), cReg: $('cReg'),
-    interviewBtn: $('interviewBtn'), interview: $('interview'), ivAvatar: $('ivAvatar'), ivCaption: $('ivCaption'),
+    interviewBtn: $('interviewBtn'), interviewRevisit: $('interviewRevisit'),
+    interviewFollowUp: $('interviewFollowUp'), interviewNewConcern: $('interviewNewConcern'),
+    interview: $('interview'), ivPurpose: $('ivPurpose'), ivAvatar: $('ivAvatar'), ivCaption: $('ivCaption'),
     ivState: $('ivState'), ivLevel: $('ivLevel'), ivClose: $('ivClose'), ivForm: $('ivForm'), ivName: $('ivName'),
     ivAge: $('ivAge'), ivDob: $('ivDob'), ivOccupation: $('ivOccupation'), ivRequester: $('ivRequester'), ivSex: $('ivSex'), ivPhone: $('ivPhone'), ivConsent: $('ivConsent'), ivError: $('ivError'),
     ivLive: $('ivLive'), ivChat: $('ivChat'), ivDone: $('ivDone'), ivEnd: $('ivEnd'), ivResult: $('ivResult'),
-    ivUrgent: $('ivUrgent'), ivResultText: $('ivResultText'), ivPdf: $('ivPdf'), ivOpen: $('ivOpen'), ivAgain: $('ivAgain'),
+    ivUrgent: $('ivUrgent'), ivResultText: $('ivResultText'), ivPdf: $('ivPdf'), ivOpen: $('ivOpen'), ivAgain: $('ivAgain'), ivDictate: $('ivDictate'),
     ivVoice: $('ivVoice'), ivRate: $('ivRate'), ivPitch: $('ivPitch'), ivTest: $('ivTest'), ivVoiceTip: $('ivVoiceTip'),
     ivVoiceName: $('ivVoiceName'), ivAudioStatus: $('ivAudioStatus'),
   };
@@ -449,7 +451,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     }
     if (seg.speaker) {
       p.classList.add(seg.speaker);
-      span.prepend(el('b', seg.speaker === 'assistant' ? 'Assistant: ' : 'Patient: ', 'who'));
+      span.prepend(el('b', ({ assistant: 'Assistant: ', patient: 'Patient: ', clinician: 'Clinician: ' })[seg.speaker] || '', 'who'));
     }
     if (seg.translation) span.append(el('span', seg.translation, 'translation')); // English meaning of Hindi
     p.append(el('time', fmt(seg.start)), span);
@@ -531,10 +533,12 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
 
   // Resolves once the server has created the session; rejects with the server's reason otherwise
   // (signed out, already recording in another tab, daily limit reached, ...).
-  function openSocket(mode, lang) {
+  function openSocket(mode, lang, sessionId, followUpOf) {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const params = new URLSearchParams();
-    if (mode === 'interview') params.set('mode', mode);
+    if (mode === 'interview' || mode === 'clinician') params.set('mode', mode);
+    if (sessionId) params.set('session_id', sessionId);
+    if (followUpOf) params.set('follow_up_of', followUpOf);
     if (lang) params.set('lang', lang);
     const query = params.size ? `?${params}` : '';
     const ws = new WebSocket(`${proto}://${location.host}/ws/transcribe${query}`);
@@ -589,7 +593,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
       const graph = await audioGraph(r.stream);
       r.audioCtx = graph.ctx;
       r.source = graph.source;
-      const sock = await openSocket(r.mode, options.lang);
+      const sock = await openSocket(r.mode, options.lang, options.sessionId, options.followUpOf);
       r.ws = sock.ws;
       r.sessionId = sock.sessionId;
     } catch (e) {
@@ -625,11 +629,13 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     r.stream.getAudioTracks()[0].onended = () => { if (rec === r && !r.finishing) { toast('The microphone was disconnected.'); stop(); } };
 
     editing = false;
-    current = blankSession(r.sessionId);
-    current.kind = r.mode === 'interview' ? 'interview' : 'consultation';
-    els.sessionBar.hidden = true;
-    els.title.value = '';
-    els.transcript.replaceChildren(el('p', 'Listening… speak naturally; text appears after each pause.', 'placeholder'));
+    if (r.mode !== 'clinician') {
+      current = blankSession(r.sessionId);
+      current.kind = r.mode === 'interview' ? 'interview' : 'consultation';
+      els.sessionBar.hidden = true;
+      els.title.value = '';
+      els.transcript.replaceChildren(el('p', 'Listening… speak naturally; text appears after each pause.', 'placeholder'));
+    }
     renderNote();
     r.startedAt = performance.now();
     r.timerId = setInterval(() => { els.timer.textContent = fmt((performance.now() - r.startedAt) / 1000); }, 250);
@@ -711,10 +717,12 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     r.flushResolve?.();
     if (r.sessionId && r.gotSegment) {
       setStatus('Done', 'idle');
-      openSession(r.sessionId).then(loadSessions);
+      if (r.mode !== 'clinician') openSession(r.sessionId).then(loadSessions);
     } else {
       setStatus('Idle', 'idle');
-      els.transcript.replaceChildren(el('p', 'No speech detected. Check your microphone and try again.', 'placeholder'));
+      if (r.mode !== 'clinician') {
+        els.transcript.replaceChildren(el('p', 'No speech detected. Check your microphone and try again.', 'placeholder'));
+      }
       loadSessions();
     }
     r.onFinished?.(r.sessionId && r.gotSegment ? r.sessionId : null);
@@ -757,8 +765,8 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     const patient = current.patient;
     return {
       ...note,
-      patient_name: patient.name,
-      is_intake: current.kind === 'interview',
+      patient_name: patient.name || preferReportValue(note.patient_name, ""),
+      is_intake: current.kind === 'interview' && !current.segments.some((segment) => segment.speaker === 'clinician'),
       date_of_birth: preferReportValue(note.date_of_birth, patient.date_of_birth),
       requested_by: preferReportValue(note.requested_by, patient.requested_by),
       reason_for_report: preferReportValue(note.reason_for_report, current.kind === 'interview'
@@ -913,8 +921,11 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     els.approve.disabled = !hasSession || !hasNote || busy || editing || current.reviewed;
     els.copy.disabled = !hasNote || editing;
     els.exportBtn.disabled = !hasSession || editing;
-    els.pdf.disabled = !hasSession || !hasNote || editing;
+    els.pdf.disabled = !hasSession || (!hasNote && !hasText) || busy || editing;
+    els.pdf.textContent = hasNote || !hasText ? '↓ Download PDF' : '↓ Generate & download PDF';
     els.interviewBtn.disabled = !!rec || busy;
+    els.interviewRevisit.hidden = !current.id || current.kind !== 'interview';
+    els.interviewFollowUp.disabled = els.interviewNewConcern.disabled = !hasSession || busy;
     els.recordLanguage.disabled = !!rec;
     els.deleteSession.disabled = !hasSession || busy;
     els.noteBadge.hidden = !hasNote;
@@ -927,8 +938,8 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     const s = current.summary;
     if (!s) {
       els.summary.replaceChildren(el('p', current.id && current.segments.length
-        ? 'Click Generate report to draft the clinical note from this transcript.'
-        : 'The medical report will appear here after you stop recording and click Generate report.', 'placeholder'));
+        ? 'Choose Generate & download PDF to draft and download this report in one step.'
+        : 'Record a consultation or start a patient interview to create a medical report.', 'placeholder'));
     } else {
       els.summary.replaceChildren(
         el('p', clinicProfile.clinic_name || 'Practice / Facility', 'report-facility'),
@@ -947,7 +958,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     updateButtons();
   }
 
-  els.summarize.onclick = async () => {
+  async function generateReport() {
     const id = current.id;
     if (!id) return;
     if (current.reviewed && !confirm('This note has been reviewed. Regenerating replaces it with a new AI draft. Continue?')) return;
@@ -960,6 +971,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
       if (current.id === id) { current.summary = summary; current.reviewed = false; }
       setStatus('Done', 'idle');
       loadSessions();
+      return summary;
     } catch (e) {
       report(e);
       setStatus('Error', 'live');
@@ -967,7 +979,9 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
       busy = false;
       if (current.id === id) renderNote(); else updateButtons();
     }
-  };
+  }
+
+  els.summarize.onclick = generateReport;
 
   // ---------------------------------------------------------------- editing
   function flagSelect(value, label) {
@@ -1196,15 +1210,13 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
 
   els.exportBtn.onclick = () => { if (current.id) location.href = `/api/sessions/${current.id}/export.md`; };
 
-  // The PDF is saved under the patient's name, so ask for it first.
   async function downloadPdf() {
-    if (!current.id || !current.summary) return;
+    const id = current.id;
+    if (!id || rec || editing || busy) return;
     await savePatient();
-    if (!current.patient.name) {
-      els.pName.focus();
-      return toast("Add the patient's name first, so the PDF is saved under it.", 'info', 4000);
-    }
-    location.href = `/api/sessions/${current.id}/report.pdf`;
+    if (current.id !== id || rec || editing || busy) return;
+    if (!current.summary && !await generateReport()) return;
+    if (current.id === id) location.href = `/api/sessions/${id}/report.pdf`;
   }
   els.pdf.onclick = downloadPdf;
   els.record.onclick = () => (rec ? stop() : start({ lang: els.recordLanguage.value }));
@@ -1289,13 +1301,32 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
   }
   function ivBubbleUpdate(id, text) { const b = iv.bubbles.get(id); if (b) b.querySelector('.said').textContent = text; }
 
-  async function openInterview() {
+  function openInterview(repeat = null) {
     if (rec) return toast('Stop the current recording first.', 'info');
     if (busy) return toast('Wait for the report to finish saving.', 'info');
     if (editing && !confirm('Discard your unsaved edits to the note?')) return;
     if (editing) { editing = false; renderNote(); }
     iv.sessionId = null;
+    iv.repeat = repeat;
     els.ivForm.reset();
+    els.ivName.readOnly = Boolean(repeat?.patient.name);
+    els.ivDob.readOnly = false;
+    els.ivPurpose.textContent = 'The assistant asks about the patient’s concerns and prepares an intake report.';
+    if (repeat) {
+      const patient = repeat.patient;
+      els.ivName.value = patient.name || '';
+      els.ivAge.value = patient.age || '';
+      els.ivSex.value = patient.sex || '';
+      els.ivPhone.value = patient.phone || '';
+      els.ivOccupation.value = patient.occupation || '';
+      const dob = patient.date_of_birth || '';
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(dob)) els.ivDob.value = dob.split('/').reverse().join('-');
+      else if (/^\d{4}-\d{2}-\d{2}$/.test(dob)) els.ivDob.value = dob;
+      els.ivDob.readOnly = Boolean(els.ivDob.value);
+      els.ivPurpose.textContent = repeat.followUp
+        ? 'Follow up on the previous concern. This creates a new report and keeps the previous report.'
+        : 'Ask about a new concern for this patient. This creates a separate interview and report.';
+    }
     els.ivError.textContent = '';
     els.ivAudioStatus.textContent = '';
     els.ivChat.replaceChildren();
@@ -1314,13 +1345,16 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
   function closeInterview() {
     if (iv.running && !confirm('End the interview? What the patient said so far is kept.')) return;
     if (iv.running) ivEnd();
+    if (rec?.mode === 'clinician') stop();
     stopInterviewVoice();
+    if (els.interview.hidden) return;
     els.interview.hidden = true;
     els.app.removeAttribute('aria-hidden');
     iv.avatarLoad++;
     iv.avatar?.dispose();
     iv.avatar = null;
     els.ivAvatar.replaceChildren();
+    els.interviewBtn.focus();
   }
 
   // ---- the assistant's voice: the browser's own voice, tuned in voice.js (a server voice only if configured)
@@ -1576,6 +1610,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     els.ivPdf.disabled = true;
     els.ivOpen.disabled = true;
     els.ivAgain.disabled = true;
+    els.ivDictate.disabled = true;
     stop();
   }
 
@@ -1592,10 +1627,11 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     busy = true;
     try {
       await api(`/api/sessions/${sessionId}/summary`, { method: 'POST' });
-      busy = false;
       await openSession(sessionId);
       loadSessions();
-      els.ivResultText.textContent = `The intake report for ${iv.patient.name} is ready. Complete any pending clinical sections before sharing it.`;
+      els.ivResultText.textContent = current.segments.some((segment) => segment.speaker === 'clinician')
+        ? 'Your report has been updated from the clinician dictation and is ready to download.'
+        : 'Your intake report is ready to download. If you have examination findings or a treatment plan, you can dictate them to update it.';
       els.ivPdf.disabled = false;
     } catch (e) {
       report(e);
@@ -1604,6 +1640,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
       busy = false;
       els.ivOpen.disabled = false;
       els.ivAgain.disabled = false;
+      els.ivDictate.disabled = false;
       updateButtons();
       ivSetState('idle');
     }
@@ -1613,7 +1650,6 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     e.preventDefault();
     els.ivError.textContent = '';
     const name = els.ivName.value.trim();
-    if (!name) { els.ivError.textContent = 'Enter the patient’s name.'; return els.ivName.focus(); }
     if (!els.ivConsent.checked) { els.ivError.textContent = 'The patient must agree to the recording first.'; return; }
     const dob = els.ivDob.value;
     iv.patient = {
@@ -1626,11 +1662,14 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     els.ivEnd.disabled = false;
     // Unlock audio playback inside this click (browsers block sound that doesn't follow a user gesture).
     try { speechSynthesis?.getVoices(); iv.playCtx = iv.playCtx || new AudioContext(); await iv.playCtx.resume(); } catch {}
-    const r = await start({ mode: 'interview', lang: iv.lang, onFinished: ivFinished });
+    const followUpOf = iv.repeat?.followUp ? iv.repeat.id : null;
+    const r = await start({ mode: 'interview', lang: iv.lang, followUpOf, onFinished: ivFinished });
     if (!r) { iv.running = false; els.ivError.textContent = 'Could not start the microphone.'; return; }
     iv.rec = r;
     try {
-      const s = await api(`/api/sessions/${r.sessionId}`, json({ patient: iv.patient, title: 'Patient interview' }, 'PATCH'));
+      const s = await api(`/api/sessions/${r.sessionId}`, json({
+        patient: iv.patient, title: followUpOf ? 'Follow-up interview' : 'Patient interview',
+      }, 'PATCH'));
       current.patient = s.patient;
       current.title = s.title;
     } catch (err) { report(err); }
@@ -1641,16 +1680,55 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
   els.ivDone.onclick = answered;
   els.ivEnd.onclick = () => { if (confirm('End the interview now and write the report from what was said?')) ivEnd(); };
   els.ivClose.onclick = closeInterview;
+  els.ivDictate.onclick = async () => {
+    if (rec?.mode === 'clinician') {
+      els.ivDictate.disabled = true;
+      stop();
+      return;
+    }
+    const sessionId = iv.sessionId;
+    if (!sessionId || rec || busy || current.id !== sessionId) return;
+    if (current.reviewed && !confirm('Add dictation and regenerate this reviewed report as a new AI draft?')) return;
+    els.ivDictate.disabled = els.ivPdf.disabled = els.ivOpen.disabled = els.ivAgain.disabled = true;
+    const recording = await start({
+      mode: 'clinician',
+      sessionId,
+      lang: els.recordLanguage.value,
+      onFinished: (saved) => {
+        els.ivDictate.textContent = 'Dictate clinician findings';
+        if (saved) return ivFinished(saved);
+        els.ivDictate.disabled = els.ivOpen.disabled = els.ivAgain.disabled = false;
+        els.ivPdf.disabled = !current.summary;
+        els.ivResultText.textContent = 'No dictation was captured. Try again or download the existing intake report.';
+        ivSetState('idle');
+      },
+    });
+    els.ivDictate.disabled = false;
+    if (!recording) {
+      els.ivOpen.disabled = els.ivAgain.disabled = false;
+      els.ivPdf.disabled = !current.summary;
+      return;
+    }
+    els.ivDictate.textContent = 'Stop & update report';
+    els.ivResultText.textContent = 'Dictate your measurements, examination findings, assessment, treatment and follow-up.';
+    ivSetState('listening');
+  };
   els.ivPdf.onclick = () => { if (iv.sessionId) location.href = `/api/sessions/${iv.sessionId}/report.pdf`; };
   els.ivOpen.onclick = async () => {
     const id = iv.sessionId;
     closeInterview();
     if (!id) return;
     await openSession(id);
-    if (current.id === id && current.summary) startEdit();
   };
-  els.ivAgain.onclick = openInterview;
-  els.interviewBtn.onclick = openInterview;
+  function repeatInterview(followUp) {
+    if (!current.id || current.kind !== 'interview') return;
+    openInterview({ id: current.id, patient: { ...current.patient }, followUp });
+  }
+
+  els.ivAgain.onclick = () => openInterview();
+  els.interviewBtn.onclick = () => openInterview();
+  els.interviewFollowUp.onclick = () => repeatInterview(true);
+  els.interviewNewConcern.onclick = () => repeatInterview(false);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !els.interview.hidden) closeInterview(); });
   if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
 

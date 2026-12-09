@@ -88,10 +88,15 @@ def _missing(value: str) -> bool:
     return not value.strip() or value.strip().lower() == NOT_MENTIONED.lower()
 
 
+
+def _patient_name(session: SessionOut) -> str:
+    captured = session.summary.patient_name if session.summary else ""
+    return session.patient.name or ("" if _missing(captured) else captured)
+
 def report_filename(session: SessionOut) -> str:
     """"Mohsin_Ismail_Sidhpurwala_2026-11-23.pdf": the patient's name, then the visit date."""
     day = session.created_at[:10]
-    name = unicodedata.normalize("NFKD", session.patient.name).encode("ascii", "ignore").decode()
+    name = unicodedata.normalize("NFKD", _patient_name(session)).encode("ascii", "ignore").decode()
     name = re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_")[:80]
     return f"{name}_{day}.pdf" if name else f"MedScribe_report_{day}_{session.id[:8]}.pdf"
 
@@ -198,13 +203,13 @@ def _report_values(session: SessionOut, profile: ClinicProfile, clinician: str) 
     patient = session.patient
     return {
         **summary.model_dump(),
-        "patient_name": patient.name,
+        "patient_name": _patient_name(session),
         "date_of_birth": patient.date_of_birth if _missing(summary.date_of_birth) else summary.date_of_birth,
         "requested_by": patient.requested_by if _missing(summary.requested_by) else summary.requested_by,
         "reason_for_report": ("Pre-consultation patient intake for clinician review."
                               if session.kind == "interview" and _missing(summary.reason_for_report)
                               else summary.reason_for_report),
-        "is_intake": session.kind == "interview",
+        "is_intake": session.kind == "interview" and not any(s.speaker == "clinician" for s in session.segments),
         "patient_case_number": (session.id.upper() if _missing(summary.patient_case_number)
                                 else summary.patient_case_number),
         "demographics": " / ".join(filter(None, (
@@ -354,17 +359,19 @@ def build_report(session: SessionOut, profile: ClinicProfile, clinician: str, tz
     """Render the session's medical report as a paginated A4 PDF."""
     values = _report_values(session, profile, clinician)
     footer = (
-        f"Confidential · {session.patient.name or 'Patient'} · Case {values['patient_case_number']} · "
+        f"Confidential · {_patient_name(session) or 'Patient'} · Case {values['patient_case_number']} · "
         + ("AI-assisted, reviewed by clinician" if session.summary_reviewed else "AI draft · pending clinician review")
     )
     buf = BytesIO()
-    doc = _Doc(buf, footer, title=f"Medical Report — {session.patient.name or session.id}", author=clinician,
+    doc = _Doc(buf, footer, title=f"Medical Report — {_patient_name(session) or session.id}", author=clinician,
                subject="Medical report", creator="MedScribe")
     story: list = [_letterhead(profile, clinician), _title_row(session)]
     for key, label, kind in FORMAT["header"]:
         story.extend(_pdf_field(key, label, kind, values))
     if session.kind == "interview":
-        story += [Spacer(1, 4), _p("Patient-reported information from an automated intake interview.", "small")]
+        source = ("Patient intake interview and clinician dictation." if not values["is_intake"]
+                  else "Patient-reported information from an automated intake interview.")
+        story += [Spacer(1, 4), _p(source, "small")]
     for heading, fields in FORMAT["sections"]:
         story.append(_p(heading, "h"))
         for key, label, kind in fields:

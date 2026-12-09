@@ -52,12 +52,14 @@ class SuggestedMedicine(BaseModel):
 class ClinicalSummary(BaseModel):
     """Medical report fields stored with the session, including legacy summary fields."""
 
+    patient_name: Item = NOT_MENTIONED
     chief_complaint: Text = NOT_MENTIONED
     history_of_present_illness: Text = NOT_MENTIONED
     past_medical_history: Items = Field(default_factory=list)
     medications: Annotated[list[Medication], Field(max_length=100)] = Field(default_factory=list)
     history_status: dict[
-        Literal["medications", "investigations"], Literal["none_reported", "unknown", "declined"]
+        Literal["medications", "investigations", "prescribed_medications"],
+        Literal["none_reported", "unknown", "declined"],
     ] = Field(default_factory=dict)
     allergies: Items = Field(default_factory=list)
     vitals_and_findings: Items = Field(default_factory=list)
@@ -218,11 +220,12 @@ class SessionOut(BaseModel):
     summary: ClinicalSummary | None = None
     summary_reviewed: bool = False  # True once a clinician has saved or approved the note
     kind: str = "consultation"  # consultation (doctor and patient) | interview (patient and the avatar)
+    follow_up_of: str | None = None
     patient: PatientDetails = Field(default_factory=PatientDetails)
 
     def intake_transcript(self, max_segments: int | None = None) -> str:
         """Keep the patient's original Hindi next to its reading aid. Edits supersede both."""
-        labels = {"assistant": "Assistant", "patient": "Patient"}
+        labels = {"assistant": "Assistant", "patient": "Patient", "clinician": "Clinician"}
         segments = self.segments if max_segments is None else self.segments[-max_segments:]
         lines = []
         for segment in segments:
@@ -237,7 +240,7 @@ class SessionOut(BaseModel):
     def transcript(self) -> str:
         if not any(s.speaker for s in self.segments):
             return " ".join(s.text for s in self.segments)
-        labels = {"assistant": "Assistant", "patient": "Patient"}
+        labels = {"assistant": "Assistant", "patient": "Patient", "clinician": "Clinician"}
         return "\n".join(
             f"{labels.get(s.speaker, 'Speaker')}: {s.text}" + (f" [English: {s.translation}]" if s.translation else "")
             for s in self.segments

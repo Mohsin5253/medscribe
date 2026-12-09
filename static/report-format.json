@@ -100,6 +100,11 @@
       "unknown": "Patient unsure of current medications",
       "declined": "Patient declined to answer"
     },
+    "prescribed_medications": {
+      "none_reported": "Clinician documented that no medication was prescribed",
+      "unknown": "Prescribing status unclear in the dictation",
+      "declined": "Prescribing details withheld"
+    },
     "investigations": {
       "none_reported": "Patient reports no prior investigations for this complaint",
       "unknown": "Patient unsure of prior investigations",

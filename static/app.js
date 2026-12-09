@@ -26,7 +26,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     ivState: $('ivState'), ivLevel: $('ivLevel'), ivClose: $('ivClose'), ivForm: $('ivForm'), ivName: $('ivName'),
     ivAge: $('ivAge'), ivDob: $('ivDob'), ivOccupation: $('ivOccupation'), ivRequester: $('ivRequester'), ivSex: $('ivSex'), ivPhone: $('ivPhone'), ivConsent: $('ivConsent'), ivError: $('ivError'),
     ivLive: $('ivLive'), ivChat: $('ivChat'), ivDone: $('ivDone'), ivEnd: $('ivEnd'), ivResult: $('ivResult'),
-    ivUrgent: $('ivUrgent'), ivResultText: $('ivResultText'), ivPdf: $('ivPdf'), ivOpen: $('ivOpen'),
+    ivUrgent: $('ivUrgent'), ivResultText: $('ivResultText'), ivPdf: $('ivPdf'), ivOpen: $('ivOpen'), ivAgain: $('ivAgain'),
     ivVoice: $('ivVoice'), ivRate: $('ivRate'), ivPitch: $('ivPitch'), ivTest: $('ivTest'), ivVoiceTip: $('ivVoiceTip'),
     ivVoiceName: $('ivVoiceName'), ivAudioStatus: $('ivAudioStatus'),
   };
@@ -1291,8 +1291,10 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
 
   async function openInterview() {
     if (rec) return toast('Stop the current recording first.', 'info');
+    if (busy) return toast('Wait for the report to finish saving.', 'info');
     if (editing && !confirm('Discard your unsaved edits to the note?')) return;
-    editing = false;
+    if (editing) { editing = false; renderNote(); }
+    iv.sessionId = null;
     els.ivForm.reset();
     els.ivError.textContent = '';
     els.ivAudioStatus.textContent = '';
@@ -1572,6 +1574,8 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     els.ivResultText.textContent = 'Saving the conversation…';
     ivShowStep('result');
     els.ivPdf.disabled = true;
+    els.ivOpen.disabled = true;
+    els.ivAgain.disabled = true;
     stop();
   }
 
@@ -1581,6 +1585,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     if (!sessionId) {
       ivSetState('idle');
       els.ivResultText.textContent = 'No answer from the patient was recorded, so there is no report. Check the microphone and try again.';
+      els.ivAgain.disabled = false;
       return;
     }
     els.ivResultText.textContent = 'Writing the report…';
@@ -1597,6 +1602,8 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
       els.ivResultText.textContent = 'The conversation was saved, but the report could not be written. Open it and press Generate report.';
     } finally {
       busy = false;
+      els.ivOpen.disabled = false;
+      els.ivAgain.disabled = false;
       updateButtons();
       ivSetState('idle');
     }
@@ -1642,6 +1649,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     await openSession(id);
     if (current.id === id && current.summary) startEdit();
   };
+  els.ivAgain.onclick = openInterview;
   els.interviewBtn.onclick = openInterview;
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !els.interview.hidden) closeInterview(); });
   if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();

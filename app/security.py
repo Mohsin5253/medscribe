@@ -72,10 +72,6 @@ def verify_password(password: str, stored: str) -> bool:
 DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
 
 
-def secret_matches(given: str, expected: str) -> bool:
-    return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
-
-
 # ---------------------------------------------------------------------- sign-in tokens
 def new_token() -> str:
     return secrets.token_urlsafe(32)

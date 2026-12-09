@@ -9,8 +9,8 @@
     search: $('search'), health: $('health'), logout: $('logout'), sessionBar: $('sessionBar'), title: $('title'),
     deleteSession: $('deleteSession'), noteBadge: $('noteBadge'), disclaimer: $('disclaimer'),
     login: $('login'), loginForm: $('loginForm'), loginError: $('loginError'), toasts: $('toasts'),
-    email: $('email'), password: $('password'), name: $('name'), nameField: $('nameField'), codeField: $('codeField'),
-    signupCode: $('signupCode'), loginTitle: $('loginTitle'), loginIntro: $('loginIntro'), loginSubmit: $('loginSubmit'),
+    email: $('email'), password: $('password'), name: $('name'), nameField: $('nameField'),
+    loginTitle: $('loginTitle'), loginIntro: $('loginIntro'), loginSubmit: $('loginSubmit'),
     modeSwitch: $('modeSwitch'), switchText: $('switchText'), switchMode: $('switchMode'),
     account: $('account'), accountDialog: $('accountDialog'), closeAccount: $('closeAccount'), accountWho: $('accountWho'),
     passwordForm: $('passwordForm'), currentPassword: $('currentPassword'), newPassword: $('newPassword'),
@@ -45,7 +45,7 @@
   let healthTimer = null;
   let serverVoice = false; // a server voice (Sarvam) is configured; otherwise the tuned browser voice speaks
   let me = null; // the signed-in user
-  let authInfo = { signup_allowed: false, signup_code_required: false };
+  let authInfo = { signup_allowed: false };
   let signupMode = false;
 
   // ---------------------------------------------------------------- helpers
@@ -94,7 +94,6 @@
   function setSignupMode(on) {
     signupMode = on && authInfo.signup_allowed;
     els.nameField.hidden = !signupMode;
-    els.codeField.hidden = !(signupMode && authInfo.signup_code_required);
     els.loginTitle.textContent = signupMode ? 'Create your MedScribe account' : 'Sign in to MedScribe';
     els.loginIntro.textContent = signupMode
       ? 'Your sessions are private to your account.'
@@ -146,10 +145,9 @@
     els.loginSubmit.disabled = true;
     try {
       const user = signupMode
-        ? await api('/api/signup', json({ email, password, name: els.name.value.trim(), signup_code: els.signupCode.value.trim() }))
+        ? await api('/api/signup', json({ email, password, name: els.name.value.trim() }))
         : await api('/api/login', json({ email, password }));
       els.password.value = '';
-      els.signupCode.value = '';
       signedIn(user);
       clearSession();
       loadSessions();

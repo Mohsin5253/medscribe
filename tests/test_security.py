@@ -134,14 +134,10 @@ def test_cross_site_websocket_is_rejected(client):
     assert exc.value.code == 1008
 
 
-def test_signup_can_be_closed_or_invite_only(fakes, store):
+def test_signup_can_be_closed(fakes, store):
     with build_client(fakes, store, allow_signup=False) as c:
         assert c.get("/api/auth").json()["signup_allowed"] is False
         assert sign_up(c).status_code == 403
-    with build_client(fakes, store, signup_code="clinic-2026") as c:
-        assert c.get("/api/auth").json()["signup_code_required"] is True
-        assert sign_up(c, signup_code="guess").status_code == 403
-        assert sign_up(c, signup_code="clinic-2026").status_code == 201
 
 
 def test_change_password_signs_out_other_devices(fakes, store):

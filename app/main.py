@@ -334,7 +334,6 @@ def create_app(
             "authenticated": user is not None,
             "user": user.model_dump() if user else None,
             "signup_allowed": settings.allow_signup,
-            "signup_code_required": bool(settings.signup_code),
         }
 
     @app.post("/api/signup", status_code=201)
@@ -344,9 +343,6 @@ def create_app(
         ip = security.client_ip(request)
         if login_limiter.blocked(f"ip:{ip}"):
             raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
-        if settings.signup_code and not security.secret_matches(body.signup_code, settings.signup_code):
-            login_limiter.hit(f"ip:{ip}")
-            raise HTTPException(403, "The invite code is not valid.")
         user = store.create_user(body.email, body.name, security.hash_password(body.password))
         if user is None:
             raise HTTPException(409, "An account with this email already exists. Sign in instead.")

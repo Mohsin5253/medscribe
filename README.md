@@ -124,7 +124,7 @@ Each clinician has their own account, and their patients are visible only to the
 - **Audit log** of sign-ins, failed sign-ins, recordings, views, exports, note edits, reviews and
   deletions, shown to each user under *Account*. It is retained even after an account is deleted
 - Change password (signs out other devices), delete account with all data (right to erasure)
-- Open, invite-code-only or closed sign-up
+- Open or closed sign-up
 - Throttled logins (per IP and per email) with constant-time responses for unknown emails, CSRF and
   cross-site WebSocket protection, strict CSP, HSTS over HTTPS, `no-store` on patient data, and
   request size limits
@@ -191,8 +191,8 @@ docker compose up --build        # http://localhost:8310
 
 1. Get a small Linux server (1 vCPU / 1 GB is enough: the models run on Groq) and a domain. Point
    the domain's DNS at the server and open ports 80 and 443.
-2. `cp .env.example .env` and set `GROQ_API_KEY`, `DOMAIN=scribe.yourclinic.com`, and either
-   `SIGNUP_CODE` (invite-only) or `ALLOW_SIGNUP=false` and create accounts yourself with
+2. `cp .env.example .env` and set `GROQ_API_KEY`, `DOMAIN=scribe.yourclinic.com`, in the file.
+   To close registration, set `ALLOW_SIGNUP=false` and create accounts yourself with
    `python -m app.admin create-user doctor@clinic.com` (also `reset-password` and `list-users`).
 3. `docker compose -f deploy/docker-compose.prod.yml up -d --build`. Caddy obtains the HTTPS
    certificate automatically, proxies the WebSocket and forwards client IPs. `COOKIE_SECURE` and HSTS
@@ -225,7 +225,6 @@ All settings come from environment variables (see `.env.example`).
 | `VAD_MIN_SEGMENT_S` | `3.0` | Shorter phrases wait (up to `VAD_LONG_SILENCE_MS`, 1500) for more speech |
 | `VAD_AGGRESSIVENESS` | `2` | 0–3; raise it in noisy rooms |
 | `ALLOW_SIGNUP` | `true` | `false` closes registration |
-| `SIGNUP_CODE` | — | Makes registration invite-only |
 | `SESSION_HOURS` | `12` | Sign-in lifetime |
 | `COOKIE_SECURE` | `false` | `true` over HTTPS (set automatically by the production Compose file) |
 | `ALLOWED_ORIGINS` | — | Extra origins allowed to call the API (e.g. a proxy on another host) |

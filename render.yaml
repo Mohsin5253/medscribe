@@ -13,8 +13,6 @@ services:
     envVars:
       - key: GROQ_API_KEY
         sync: false
-      - key: SIGNUP_CODE        # invite-only: people need this code to create an account
-        sync: false
       - key: SARVAM_API_KEY     # optional: natural Hindi voice for the interview assistant
         sync: false
       - key: COOKIE_SECURE      # Render serves HTTPS

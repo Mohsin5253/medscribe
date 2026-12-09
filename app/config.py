@@ -60,7 +60,6 @@ class Settings(BaseSettings):
 
     # Accounts and security
     allow_signup: bool = True  # anyone can create an account
-    signup_code: str = ""  # when set, sign-up also requires this invite code
     session_hours: int = 12  # sign-in lifetime (one clinic day)
     allowed_origins: str = ""  # extra comma-separated origins (e.g. behind a proxy with a different host)
     cookie_secure: bool = False  # set true when served over HTTPS

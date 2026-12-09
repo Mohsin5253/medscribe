@@ -222,7 +222,6 @@ class SignupRequest(BaseModel):
     email: Email
     password: Annotated[str, Field(min_length=10, max_length=200)]
     name: Annotated[str, Field(max_length=120)] = ""
-    signup_code: Annotated[str, Field(max_length=200)] = ""
 
     @field_validator("email")
     @classmethod

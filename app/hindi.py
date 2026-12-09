@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import NamedTuple, Protocol
 
 log = logging.getLogger(__name__)
@@ -22,10 +23,10 @@ sometimes with English words). Return it two ways:
   hai", "pet mein dard", "nahin"). Words that are English (medicine names, "BP", "sugar", "tablet") are
   written as normal English. Keep the punctuation; start with a capital letter.
 - "english": a faithful, natural English translation, in the speaker's own voice ("I have stomach pain").
-  Keep every symptom, number, duration and negation exactly. A number right after a medicine is its dose
-  ("metformin paanch sau din mein do baar" = "metformin 500 twice a day"); "sugar" means diabetes and "BP"
-  means blood pressure. If a medical word looks slightly mis-heard, translate the obviously intended word
-  (e.g. "ख्यासी" in a sentence about nights and breathing = cough).
+  Preserve every symptom, number, duration, unit, medicine name and negation exactly. Do not infer
+  a dose, diagnosis, medicine or intended symptom from an unclear word. Keep numbers written as digits
+  in the input as digits in both outputs. For example, keep an ambiguous
+  use of "sugar" as "sugar", rather than turning it into a diagnosis of diabetes.
 Use the recent conversation only to understand the line.
 Return JSON only: {"roman": string, "english": string}"""
 
@@ -120,12 +121,20 @@ class GroqRenderer:
             roman = " ".join(str(data.get("roman", "")).split())
             english = " ".join(str(data.get("english", "")).split())
         except Exception as exc:  # display falls back to what Whisper wrote; nothing is lost
-            log.warning("Hindi rendering failed: %s", exc)
-            return Rendered(text, "")
+            log.warning("Hindi rendering failed (%s)", type(exc).__name__)
+            return Rendered(transliterate(text), "")
         # The roman line must be the patient's exact words: in English letters, and word for word.
         if not roman or has_devanagari(roman) or not same_words(text, roman):
             log.info("Transliteration rejected (not word for word); using the deterministic one")
             roman = transliterate(text)
+        spoken_numbers = re.findall(r"\d+(?:[.,]\d+)?", text.translate(_DIGITS))
+        if spoken_numbers:
+            roman_numbers = re.findall(r"\d+(?:[.,]\d+)?", roman)
+            english_numbers = re.findall(r"\d+(?:[.,]\d+)?", english)
+            if spoken_numbers != roman_numbers:
+                roman = transliterate(text)
+            if spoken_numbers != english_numbers:
+                english = ""
         return Rendered(roman, english)
 
 

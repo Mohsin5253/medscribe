@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="MedScribe turns Hindi, Hinglish and English consultations into structured medical reports for clinician review.">
+  <meta name="theme-color" content="#f5f8f4">
+  <title>MedScribe | Clinical documentation for Hindi and English consultations</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/landing.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="shell site-header">
+    <a class="wordmark" href="/" aria-label="MedScribe home"><span aria-hidden="true">✚</span>MedScribe</a>
+    <nav aria-label="Main navigation">
+      <a class="nav-link" href="#workflow">How it works</a>
+      <a class="nav-link" href="#report">The report</a>
+      <a class="button button-small button-outline" href="/app">Sign in <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="shell hero">
+      <div class="hero-copy">
+        <p class="eyebrow"><span></span> Hindi · Hinglish · English</p>
+        <h1>More time with patients.<br><em>Less time writing.</em></h1>
+        <p class="lead">Capture the conversation, ask focused intake questions, and turn what was said into a structured medical report ready for clinician review.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="/app">Open MedScribe <span aria-hidden="true">↗</span></a>
+          <a class="button button-text" href="#workflow">See the workflow <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <div class="sample" aria-label="Example Hindi patient interview">
+        <div class="sample-top">
+          <span>Patient interview</span>
+          <span class="sample-lang" lang="hi">हिन्दी</span>
+        </div>
+        <div class="sample-stage">
+          <img src="/static/clinician/preview.webp" width="480" height="540" alt="MedScribe’s 3D interview clinician">
+          <div class="sample-audio" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="sample-quote">
+          <strong lang="hi">आपको खाँसी कब से है?</strong>
+          <span>How long have you had the cough?</span>
+        </div>
+        <div class="sample-bottom"><span class="sample-dot"></span> Example interview</div>
+      </div>
+    </section>
+
+    <section class="workflow" id="workflow">
+      <div class="shell">
+        <h2>From conversation to reviewed report</h2>
+        <div class="steps">
+          <article>
+            <span class="step-icon" aria-hidden="true">✦</span>
+            <h3>Capture the visit</h3>
+            <p>Record a clinician-led consultation or start a guided patient interview. Review and correct the transcript as needed.</p>
+          </article>
+          <article>
+            <span class="step-icon" aria-hidden="true">?</span>
+            <h3>Ask the next relevant question</h3>
+            <p>The interview follows the patient’s answers to clarify missing details about their symptoms, history, or previous care.</p>
+          </article>
+          <article>
+            <span class="step-icon" aria-hidden="true">✓</span>
+            <h3>Review and export</h3>
+            <p>Check the findings, complete the assessment and plan, then export the medical report as PDF or Markdown.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="shell report" id="report">
+      <div class="report-copy">
+        <h2>One report format for every visit</h2>
+        <p>Eight sections give clinicians a consistent place for patient history, clinical findings, pending investigations, treatment, follow-up, and sign-off.</p>
+        <p>Patient-reported details stay separate from clinician findings. Missing information is identified for review.</p>
+        <a class="button button-primary" href="/app">Go to workspace <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="report-sheet" aria-label="Example report outline">
+        <p class="report-sheet-title">Medical Report <span>AI draft</span></p>
+        <ol>
+          <li>Reason for Report</li>
+          <li>Patient Information and Medical History</li>
+          <li>Clinical Findings</li>
+          <li>Investigations and Test Results</li>
+          <li>Assessment and Diagnosis</li>
+          <li>Treatment Plan</li>
+          <li>Prognosis and Follow-Up</li>
+          <li>Clinician Declaration and Signature</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+  <footer class="shell site-footer">
+    <a class="wordmark" href="/" aria-label="MedScribe home"><span aria-hidden="true">✚</span>MedScribe</a>
+    <p>AI-assisted clinical documentation. Clinician review required.</p>
+  </footer>
+</body>
+</html>

@@ -140,14 +140,14 @@ def age_years(age: str) -> float | None:
 
 
 def _blob(summary: ClinicalSummary) -> str:
-    meds = " ".join(f"{m.name} {m.dose} {m.frequency}" for m in summary.medications)
+    meds = " ".join(f"{m.name} {m.dose} {m.frequency}" for m in [*summary.medications, *summary.prescribed_medications])
     return " ".join([summary.chief_complaint, summary.history_of_present_illness, *summary.past_medical_history,
-                     meds, *summary.vitals_and_findings, summary.assessment]).lower()
+                     meds, *summary.vitals_and_findings, *summary.physical_examination, summary.assessment]).lower()
 
 
 def gate(summary: ClinicalSummary, patient: PatientDetails, transcript: str = "") -> str | None:
     """A reason no medicine may be suggested at all, or None."""
-    if summary.red_flags:
+    if summary.red_flags or summary.reported_warning_signs:
         return ("Warning signs were reported, so no medicines are suggested. Please see a doctor urgently, or call "
                 "112 in an emergency.")
     years = age_years(patient.age)
@@ -164,7 +164,7 @@ def allowed(drug: OTCDrug, summary: ClinicalSummary) -> bool:
     """Rule out allergies, clashing conditions or medicines, and medicines the patient already takes."""
     allergies = " ".join(summary.allergies).lower()
     history = _blob(summary)
-    current = " ".join(m.name for m in summary.medications).lower()
+    current = " ".join(m.name for m in [*summary.medications, *summary.prescribed_medications]).lower()
     if any(t in allergies for t in drug.allergy_terms):
         return False
     if any(re.search(rf"\b{re.escape(t)}", history) for t in drug.exclude_terms):

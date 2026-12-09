@@ -30,6 +30,24 @@ def test_renderer_returns_roman_and_english():
     assert r.render("मुझे तीन दिन से बुखार है") == ("Mujhe teen din se bukhar hai", "I have had a fever for three days")
 
 
+
+def test_renderer_suppresses_translation_that_changes_a_written_dose():
+    broken = '{"roman": "Main 50 mg leti hoon", "english": "I take 50 mg"}'
+    rendered = GroqRenderer("k", client=FakeChat(broken)).render("मैं 500 mg लेती हूँ")
+    assert "500 mg" in rendered.roman
+    assert rendered.english == ""
+
+
+def test_auto_hindi_uses_a_pinned_accuracy_pass():
+    client = FakeGroq(verbose(gseg("मुझे दवा याद नहीं"), language="Hindi"),
+                      verbose(gseg("मुझे दवा का नाम याद नहीं"), language="Hindi"))
+    transcriber = GroqTranscriber("k", languages=["en", "hi"], client=client,
+                                 models={"hi": "whisper-large-v3"})
+    assert transcriber.transcribe(AUDIO) == "मुझे दवा का नाम याद नहीं"
+    assert client.calls[1]["language"] == "hi"
+    assert client.calls[1]["model"] == "whisper-large-v3"
+
+
 def test_renderer_never_shows_devanagari_as_roman():
     r = GroqRenderer("k", client=FakeChat('{"roman": "मुझे बुखार", "english": "fever"}'))
     out = r.render("मुझे बुखार है")

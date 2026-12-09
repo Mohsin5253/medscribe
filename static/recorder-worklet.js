@@ -37,7 +37,14 @@ class PcmRecorder extends AudioWorkletProcessor {
     this.prev = 0; // last filtered sample of the previous block, for interpolation
     this.out = new Int16Array(CHUNK_SAMPLES);
     this.outLen = 0;
-    this.port.onmessage = (e) => { if (e.data === 'flush') this.flush(); };
+    this.stopped = false;
+    this.port.onmessage = ({ data }) => {
+      if (data !== 'flush' && data !== 'stop') return;
+      this.flush();
+      if (data === 'stop') this.stopped = true;
+      // Messages from this port are ordered, so this follows the final PCM buffer.
+      this.port.postMessage(data);
+    };
   }
 
   flush() {
@@ -73,6 +80,7 @@ class PcmRecorder extends AudioWorkletProcessor {
   }
 
   process(inputs) {
+    if (this.stopped) return false;
     const input = inputs[0];
     if (!input || input.length === 0) return true;
     const raw = input[0];

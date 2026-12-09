@@ -26,7 +26,9 @@ def test_health(client):
 
 def test_index_served(client):
     r = client.get("/")
-    assert r.status_code == 200 and "MedScribe" in r.text
+    assert r.status_code == 200 and 'href="/app"' in r.text
+    workspace = client.get("/app")
+    assert workspace.status_code == 200 and 'id="loginForm"' in workspace.text
 
 
 def test_websocket_streams_segments_in_order(client):
@@ -72,12 +74,24 @@ def test_summary_flow_and_export(client, fakes):
     assert client.get(f"/api/sessions/{sid}").json()["summary"]["plan"] == ["Hydration", "Review in 1 week"]
     assert client.get("/api/sessions").json()[0]["has_summary"] is True
 
+    note = r.json()
+    note["vital_signs"] = {"heart_rate": {"reading": "84 bpm", "flagged": "No"}}
+    note["investigations"] = [{"name": "Chest radiograph", "result": "Pending",
+                               "expected_date": "10/12/2026", "follow_up_owner": "Clinic nurse"}]
+    saved = client.put(f"/api/sessions/{sid}/summary", json={"summary": note}).json()["summary"]
+    assert saved["vital_signs"]["heart_rate"]["reading"] == "84 bpm"
+    assert saved["investigations"][0]["follow_up_owner"] == "Clinic nurse"
+
     md = client.get(f"/api/sessions/{sid}/export.md")
     assert md.status_code == 200
     assert "attachment" in md.headers["content-disposition"]
     assert "Paracetamol — 500 mg, twice daily" in md.text
     assert "] Segment 1." in md.text
     assert "by Dr. Test" in md.text
+    assert "### 1. Reason for Report" in md.text
+    assert "### 8. Clinician Declaration and Signature" in md.text
+    assert "| Heart Rate | 84 bpm | 60–100 bpm | No |" in md.text
+    assert "Expected 10/12/2026 · Follow-up: Clinic nurse" in md.text
 
 
 def test_silent_recording_is_discarded(client):

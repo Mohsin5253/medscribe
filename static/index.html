@@ -10,7 +10,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo" aria-hidden="true">✚</span>
+      <a class="logo" href="/" aria-label="MedScribe home">✚</a>
       <div>
         <h1>MedScribe</h1>
         <p>Live consultation transcription &amp; AI clinical notes</p>
@@ -42,6 +42,10 @@
           <span id="timer" class="timer" aria-label="Recording time">00:00</span>
           <span id="status" class="status idle" role="status">Idle</span>
           <button id="interviewBtn" class="ghost" title="The 3D assistant interviews the patient and writes the report">🩺 Patient interview</button>
+          <select id="recordLanguage" aria-label="Transcription language" title="Choose Hindi for Hindi and Hinglish consultations">
+            <option value="">Auto language</option>
+            <option value="hi">हिन्दी / Hinglish</option>
+          </select>
           <button id="record" class="primary">● Start recording</button>
         </div>
       </div>
@@ -58,11 +62,11 @@
       </div>
     </section>
 
-    <section class="panel summary-panel" aria-label="Clinical summary">
+    <section class="panel summary-panel" aria-label="Medical report">
       <div class="panel-head">
-        <h2>Clinical summary <span id="noteBadge" class="badge" hidden></span></h2>
+        <h2>Medical report <span id="noteBadge" class="badge" hidden></span></h2>
         <div class="controls">
-          <button id="summarize" class="primary" disabled>Generate summary</button>
+          <button id="summarize" class="primary" disabled>Generate report</button>
           <button id="edit" class="ghost" disabled>Edit</button>
           <button id="approve" class="ghost" disabled title="Mark the note as reviewed without changes">Approve</button>
           <button id="copy" class="ghost" disabled>Copy</button>
@@ -72,14 +76,14 @@
       </div>
       <p class="disclaimer" id="disclaimer">AI-generated draft. A clinician must review it before it is used in any record.</p>
       <div id="summary" class="summary">
-        <p class="placeholder">The SOAP-style note will appear here after you stop recording and click <b>Generate summary</b>.</p>
+        <p class="placeholder">The medical report will appear here after you stop recording and click <b>Generate report</b>.</p>
       </div>
     </section>
   </main>
 
   <div id="login" class="overlay" hidden>
     <form id="loginForm" class="login-card" novalidate>
-      <span class="logo" aria-hidden="true">✚</span>
+      <a class="logo" href="/" aria-label="MedScribe home">✚</a>
       <h2 id="loginTitle">Sign in to MedScribe</h2>
       <p id="loginIntro">Use the email and password for your MedScribe account.</p>
       <label class="field" id="nameField" hidden>Full name <small>spelled exactly, so transcripts get it right</small>
@@ -117,6 +121,7 @@
         <label class="field span2">Address <input id="cAddress" maxlength="300" /></label>
         <label class="field">Clinic email <input id="cEmail" maxlength="120" /></label>
         <label class="field">Doctor name on reports <input id="cDoctor" maxlength="120" /></label>
+        <label class="field">Designation <input id="cDesignation" maxlength="120" placeholder="Consultant Physician" /></label>
         <label class="field">Qualifications <input id="cQual" maxlength="120" placeholder="MBBS, MD (Medicine)" /></label>
         <label class="field">Registration no. <input id="cReg" maxlength="60" placeholder="e.g. MMC 2018/04/1234" /></label>
       </div>
@@ -174,6 +179,7 @@
         <p id="ivCaption" class="iv-caption" aria-live="polite"></p>
         <div class="iv-status">
           <span id="ivState" class="iv-state">Ready</span>
+          <span id="ivAudioStatus" class="iv-audio-status" role="status"></span>
           <div class="level iv-level" aria-hidden="true"><div id="ivLevel"></div></div>
         </div>
       </div>
@@ -194,20 +200,26 @@
               <select id="ivSex"><option value="">—</option><option>Female</option><option>Male</option><option>Other</option></select></label>
             <label class="field">Phone <input id="ivPhone" maxlength="30" autocomplete="off" /></label>
           </div>
+          <details class="voice-box">
+            <summary>Optional report details</summary>
+            <label class="field">Date of birth <input id="ivDob" type="date" autocomplete="off" /></label>
+            <label class="field">Occupation <input id="ivOccupation" maxlength="120" autocomplete="off" /></label>
+            <label class="field">Referring clinician or organisation <input id="ivRequester" maxlength="120" autocomplete="off" /></label>
+          </details>
           <fieldset class="lang">
             <legend>Language</legend>
             <label><input type="radio" name="ivLang" value="en" checked /> English</label>
-            <label><input type="radio" name="ivLang" value="hi" /> हिन्दी (Hindi)</label>
+            <label><input type="radio" name="ivLang" value="hi" /> हिन्दी / Hinglish</label>
           </fieldset>
           <details class="voice-box" id="ivVoiceBox">
             <summary>Assistant's voice <span id="ivVoiceName" class="muted small"></span></summary>
-            <label class="field">Voice on this computer
+            <label class="field">Playback voice
               <select id="ivVoice"></select></label>
             <div class="grid2">
               <label class="field">Speed <input id="ivRate" type="range" min="0.7" max="1.2" step="0.05" /></label>
               <label class="field">Pitch <input id="ivPitch" type="range" min="0.8" max="1.3" step="0.05" /></label>
             </div>
-            <button type="button" id="ivTest" class="ghost">▶ Test voice</button>
+            <button type="button" id="ivTest" class="ghost">▶ Preview selected voice</button>
             <p id="ivVoiceTip" class="tip"></p>
           </details>
           <label class="consent"><input type="checkbox" id="ivConsent" />
@@ -232,7 +244,7 @@
           <p id="ivResultText" class="iv-result"></p>
           <div class="iv-actions">
             <button type="button" id="ivPdf" class="primary big" disabled>⬇ Download PDF report</button>
-            <button type="button" id="ivOpen" class="ghost">Review &amp; edit note</button>
+            <button type="button" id="ivOpen" class="ghost">Review &amp; complete report</button>
           </div>
         </div>
       </div>
@@ -242,6 +254,6 @@
   <div id="toasts" class="toasts" aria-live="assertive"></div>
 
   <script src="/static/voice.js"></script>
-  <script src="/static/app.js"></script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>

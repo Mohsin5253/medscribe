@@ -36,7 +36,7 @@ HINDI_PROMPT = " Patient may speak Hindi or Hinglish: bukhar, khansi, dard, saan
 # transcribes Hindi best in, and primes everyday clinic words and English loanwords patients use.
 HINDI_ONLY_PROMPT = (
     "डॉक्टर-मरीज़ बातचीत। बुखार, खांसी, सिर दर्द, पेट दर्द, उल्टी, दस्त, चक्कर। "
-    "शुगर, बीपी, दवाई, मेटफॉर्मिन। एलर्जी।"
+    "शुगर, बीपी, दवाई, मेटफॉर्मिन, एलर्जी। बोलचाल की हिंदी और English medical terms। मिलीग्राम, सुबह, रात।"
 )
 PROMPT_MAX_CHARS = 880  # Groq rejects prompts over 896 *bytes* of UTF-8 (a Hindi letter is 3 bytes)
 VOCAB_PROMPT_CHARS = 250  # room for the clinician's names and terms; the rest is conversation context
@@ -91,18 +91,16 @@ def build_prompt(context: str, languages: list[str], vocabulary: Sequence[str] =
     terms = vocab.prompt_text(list(vocabulary), VOCAB_PROMPT_CHARS)
     if terms:
         base += f" Names and terms: {terms}."
-    context = " ".join(context.split())
-    prompt = base
-    if context:
-        # Whisper treats the prompt as the preceding text, so the most recent words go last.
-        prompt = f"{base} {context[-PROMPT_MAX_CHARS:]}"
-        while prompt_length(prompt) > PROMPT_MAX_CHARS and len(prompt) > len(base):
-            cut = max(1, (prompt_length(prompt) - PROMPT_MAX_CHARS) // 3)
-            context = context[cut:]
-            prompt = f"{base} {context}" if context else base
-    while prompt_length(prompt) > PROMPT_MAX_CHARS:  # only if the base itself is too long
-        prompt = prompt[:-5]
-    return prompt
+    # Whisper treats the prompt as preceding speech. Keep recent complete words within the byte budget.
+    remaining = PROMPT_MAX_CHARS - prompt_length(base)
+    tail = []
+    for word in reversed(context.split()):
+        cost = prompt_length(word) + 1
+        if cost > remaining:
+            break
+        tail.append(word)
+        remaining -= cost
+    return " ".join([base, *reversed(tail)])
 
 
 def language_code(name: str | None) -> str | None:
@@ -171,10 +169,11 @@ class GroqTranscriber:
             return self.client.audio.transcriptions.create(**kwargs)
         except Exception as exc:
             # Never lose an answer to a prompt the API rejects: retry with a short, safe prompt.
-            if "prompt" not in str(exc).lower() or len(prompt) <= 200:
+            if "prompt" not in str(exc).lower() or prompt_length(prompt) <= 200:
                 raise
-            log.warning("Whisper rejected the prompt (%s); retrying with a short one", str(exc)[:120])
-            kwargs["prompt"] = prompt[:200]
+            log.warning("Whisper rejected a transcription prompt; retrying with a short one")
+            short = prompt.encode("utf-8")[:200].decode("utf-8", errors="ignore")
+            kwargs["prompt"] = short.rsplit(" ", 1)[0] if " " in short else short
             return self.client.audio.transcriptions.create(**kwargs)
 
     def transcribe(self, pcm: bytes, context: str = "", vocabulary: Sequence[str] = (),
@@ -182,22 +181,31 @@ class GroqTranscriber:
         if not pcm:
             return ""
         wav = pcm16_to_wav(pcm, self.sample_rate)
-        prompt = build_prompt(context, [language] if language else self.languages, vocabulary)
         pinned = language or (self.languages[0] if len(self.languages) == 1 else None)
-        # A per-language model applies only when the caller asks for a language (interviews); live
-        # consultations keep the fast default model.
-        model = self.models.get(language) if language else None
-        result = self._call(wav, prompt, pinned, model)
+        prompt_languages = [pinned] if pinned else self.languages
+        prompt = build_prompt(context, prompt_languages, vocabulary)
+        result = self._call(wav, prompt, pinned, self.models.get(pinned))
         if pinned is None:
             detected = language_code(_get(result, "language"))
             if detected and detected not in self.languages:
                 retry = NEAREST_LANGUAGE.get(detected)
                 retry = retry if retry in self.languages else self.languages[0]
                 log.info("Detected language %s is not allowed; retrying as %s", detected, retry)
-                result = self._call(wav, prompt, retry, model)
-        # Echoes are checked against the fixed vocabulary prompt only: a patient repeating something they
-        # said earlier (which is in the conversation context) is a real answer, not an echo.
-        return self._text(result, build_prompt("", [language] if language else self.languages, vocabulary))
+                prompt_languages = [retry]
+                prompt = build_prompt(context, prompt_languages, vocabulary)
+                result = self._call(wav, prompt, retry, self.models.get(retry))
+            elif detected == "hi" and self.models.get("hi", self.model) != self.model:
+                # Auto detection identifies Hindi with the fast pass; use the accuracy model for the text.
+                hindi_prompt = build_prompt(context, ["hi"], vocabulary)
+                try:
+                    refined = self._call(wav, hindi_prompt, "hi", self.models["hi"])
+                    text = self._text(refined, build_prompt("", ["hi"], vocabulary))
+                    if text:
+                        return text
+                except Exception as exc:
+                    log.warning("Hindi transcription refinement unavailable (%s)", type(exc).__name__)
+        # Check echoes against fixed vocabulary, since repeated words can be real speech.
+        return self._text(result, build_prompt("", prompt_languages, vocabulary))
 
     def _text(self, result: Any, prompt: str) -> str:
         segments = _get(result, "segments")
@@ -281,8 +289,9 @@ class WhisperTranscriber:
                 retry = retry if retry in self.languages else self.languages[0]
                 segments, _ = model.transcribe(
                     audio, language=retry, beam_size=self.beam_size, vad_filter=False,
-                    condition_on_previous_text=False, initial_prompt=prompt,
+                    condition_on_previous_text=False, initial_prompt=build_prompt(context, [retry], vocabulary),
                 )
+                echo_base = build_prompt("", [retry], vocabulary)
                 segments = list(segments)
             kept = [
                 s.text.strip()

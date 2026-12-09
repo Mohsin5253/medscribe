@@ -25,7 +25,7 @@ COOKIE_NAME = "medscribe_session"
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1  # ~16 MB and ~50 ms per hash
 
 # Paths reachable without signing in (the login screen needs the page, its assets and these APIs).
-PUBLIC_PATHS = {"/", "/health", "/api/auth", "/api/login", "/api/signup", "/api/logout", "/favicon.ico"}
+PUBLIC_PATHS = {"/", "/app", "/health", "/api/auth", "/api/login", "/api/signup", "/api/logout", "/favicon.ico"}
 PUBLIC_PREFIXES = ("/static/",)
 
 # Swagger UI loads its assets from a CDN, so these pages get a looser policy than the app.

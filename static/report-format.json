@@ -1,0 +1,114 @@
+{
+  "header": [
+    ["report_date", "Date of Report", "text"],
+    ["patient_name", "Patient Name", "patient"],
+    ["date_of_birth", "Date of Birth", "text"],
+    ["patient_case_number", "Patient ID / Case Number", "text"],
+    ["treating_clinician", "Treating Clinician", "profile"],
+    ["requested_by", "Referring Physician / Requesting Organisation", "text"],
+    ["facility_contact", "Facility Contact Details", "profile"]
+  ],
+  "sections": [
+    ["1. Reason for Report", [
+      ["reason_for_report", "Purpose and requester", "text"]
+    ]],
+    ["2. Patient Information and Medical History", [
+      ["demographics", "Age / Gender / Occupation", "demographics"],
+      ["chief_complaint", "Chief Complaint", "text"],
+      ["history_of_present_illness", "History of Presenting Condition", "text"],
+      ["past_medical_history", "Relevant Past Medical History", "list"],
+      ["medications", "Current Medications", "meds"],
+      ["allergies", "Known Allergies and Adverse Drug Reactions", "list"],
+      ["family_history", "Family History", "text"],
+      ["social_history", "Social History", "text"],
+      ["reported_warning_signs", "Reported Warning Signs", "legacy"],
+      ["vitals_and_findings", "Previously Recorded Findings (source not classified)", "legacy"]
+    ]],
+    ["3. Clinical Findings", [
+      ["vital_signs", "Vital Signs", "vitals"],
+      ["general_appearance", "General Appearance and Level of Consciousness", "text"],
+      ["physical_examination", "Physical Examination by Body System", "list"],
+      ["mental_status", "Mental Status and Functional Assessment", "text"]
+    ]],
+    ["4. Investigations and Test Results", [
+      ["investigations", "Investigations", "investigations"],
+      ["imaging_interpretation", "Imaging Interpretation", "text"]
+    ]],
+    ["5. Assessment and Diagnosis", [
+      ["assessment", "Primary Diagnosis / Assessment", "text"],
+      ["icd_code", "ICD Code", "text"],
+      ["differential_diagnoses", "Differential Diagnoses", "list"],
+      ["clinical_reasoning", "Clinical Reasoning", "text"],
+      ["ruled_out_diagnoses", "Diagnoses Considered and Ruled Out", "list"]
+    ]],
+    ["6. Treatment Plan", [
+      ["prescribed_medications", "Medications Prescribed", "prescriptions"],
+      ["procedures", "Procedures Performed or Recommended", "list"],
+      ["referrals", "Referrals Made", "list"],
+      ["lifestyle_recommendations", "Lifestyle and Behavioural Recommendations", "list"],
+      ["patient_education", "Patient Education Provided", "text"],
+      ["plan", "Other Treatment Plan Details", "list"],
+      ["suggested_medicines", "Suggested Medicines (AI suggestion, not a prescription)", "suggest"]
+    ]],
+    ["7. Prognosis and Follow-Up", [
+      ["short_term_prognosis", "Prognosis (Short-Term)", "text"],
+      ["long_term_prognosis", "Prognosis (Long-Term)", "text"],
+      ["follow_up", "Follow-Up Timeframe", "text"],
+      ["follow_up_owner", "Responsible for Arranging Follow-Up", "text"],
+      ["red_flags", "Red Flag Symptoms to Monitor", "list"],
+      ["urgent_care", "Conditions Requiring Urgent or Emergency Care", "text"]
+    ]],
+    ["8. Clinician Declaration and Signature", [
+      ["clinician_name", "Clinician Full Name", "profile"],
+      ["clinician_credentials", "Designation and Credentials", "profile"],
+      ["signing_date", "Date of Signing", "text"],
+      ["signature", "Signature", "signature"],
+      ["clinical_queries", "Contact for Clinical Queries", "profile"]
+    ]]
+  ],
+  "vitals": [
+    ["blood_pressure", "Blood Pressure", "90/60–120/80 mmHg"],
+    ["heart_rate", "Heart Rate", "60–100 bpm"],
+    ["temperature", "Temperature", "36.1–37.2 °C"],
+    ["respiratory_rate", "Respiratory Rate", "12–20 /min"],
+    ["oxygen_saturation", "Oxygen Saturation", "95–100%"]
+  ],
+  "intake_defaults": {
+    "general_appearance": "Pending examination",
+    "physical_examination": "Pending examination",
+    "mental_status": "Pending assessment",
+    "assessment": "Pending clinician assessment",
+    "icd_code": "Pending diagnosis",
+    "differential_diagnoses": "Pending clinician assessment",
+    "clinical_reasoning": "Pending clinician assessment",
+    "ruled_out_diagnoses": "Pending clinician assessment",
+    "prescribed_medications": "Pending treatment plan",
+    "procedures": "Pending treatment plan",
+    "referrals": "Pending clinician review",
+    "lifestyle_recommendations": "Pending clinician review",
+    "patient_education": "Pending clinician review",
+    "short_term_prognosis": "Pending clinician assessment",
+    "long_term_prognosis": "Pending clinician assessment",
+    "follow_up": "Follow-up not yet documented",
+    "follow_up_owner": "Follow-up responsibility not yet documented",
+    "red_flags": "Monitoring instructions not yet documented",
+    "urgent_care": "Escalation instructions not yet documented"
+  },
+  "history_labels": {
+    "medications": {
+      "none_reported": "Patient reports taking no current medications",
+      "unknown": "Patient unsure of current medications",
+      "declined": "Patient declined to answer"
+    },
+    "investigations": {
+      "none_reported": "Patient reports no prior investigations for this complaint",
+      "unknown": "Patient unsure of prior investigations",
+      "declined": "Patient declined to answer"
+    }
+  },
+  "tables": {
+    "vitals": ["Vital Sign", "Reading", "Reference Range", "Flagged"],
+    "investigations": ["Investigation", "Date", "Result", "Reference Range", "Flagged", "Expected Date / Follow-Up"],
+    "prescriptions": ["Name", "Dose", "Frequency", "Duration"]
+  }
+}

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -18,6 +18,28 @@ class Medication(BaseModel):
     frequency: Annotated[str, Field(max_length=200)] = NOT_MENTIONED
 
 
+class Prescription(Medication):
+    duration: Item = NOT_MENTIONED
+
+
+class VitalReading(BaseModel):
+    reading: Item = NOT_MENTIONED
+    flagged: Literal["Yes", "No", "Not assessed"] = "Not assessed"
+
+
+VitalKey = Literal["blood_pressure", "heart_rate", "temperature", "respiratory_rate", "oxygen_saturation"]
+
+
+class Investigation(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    date: Item = NOT_MENTIONED
+    result: Item = NOT_MENTIONED
+    reference_range: Item = NOT_MENTIONED
+    flagged: Literal["Yes", "No", "Not assessed"] = "Not assessed"
+    expected_date: Item = NOT_MENTIONED
+    follow_up_owner: Item = NOT_MENTIONED
+
+
 class SuggestedMedicine(BaseModel):
     """An over-the-counter suggestion; dose and warnings come from MedScribe's vetted table, not the LLM."""
 
@@ -28,18 +50,50 @@ class SuggestedMedicine(BaseModel):
 
 
 class ClinicalSummary(BaseModel):
-    """Structured note in SOAP order (Subjective, Objective, Assessment, Plan)."""
+    """Medical report fields stored with the session, including legacy summary fields."""
 
     chief_complaint: Text = NOT_MENTIONED
     history_of_present_illness: Text = NOT_MENTIONED
     past_medical_history: Items = Field(default_factory=list)
     medications: Annotated[list[Medication], Field(max_length=100)] = Field(default_factory=list)
+    history_status: dict[
+        Literal["medications", "investigations"], Literal["none_reported", "unknown", "declined"]
+    ] = Field(default_factory=dict)
     allergies: Items = Field(default_factory=list)
     vitals_and_findings: Items = Field(default_factory=list)
     assessment: Text = NOT_MENTIONED
     plan: Items = Field(default_factory=list)
     follow_up: Text = NOT_MENTIONED
     red_flags: Items = Field(default_factory=list)
+    reported_warning_signs: Items = Field(default_factory=list)
+    report_date: Item = NOT_MENTIONED
+    date_of_birth: Item = NOT_MENTIONED
+    patient_case_number: Item = NOT_MENTIONED
+    requested_by: Item = NOT_MENTIONED
+    reason_for_report: Text = NOT_MENTIONED
+    occupation: Item = NOT_MENTIONED
+    family_history: Text = NOT_MENTIONED
+    social_history: Text = NOT_MENTIONED
+    vital_signs: dict[VitalKey, VitalReading] = Field(default_factory=dict)
+    physical_examination: Items = Field(default_factory=list)
+    general_appearance: Text = NOT_MENTIONED
+    mental_status: Text = NOT_MENTIONED
+    investigations: Annotated[list[Investigation], Field(max_length=100)] = Field(default_factory=list)
+    imaging_interpretation: Text = NOT_MENTIONED
+    icd_code: Item = NOT_MENTIONED
+    differential_diagnoses: Items = Field(default_factory=list)
+    clinical_reasoning: Text = NOT_MENTIONED
+    ruled_out_diagnoses: Items = Field(default_factory=list)
+    prescribed_medications: Annotated[list[Prescription], Field(max_length=100)] = Field(default_factory=list)
+    procedures: Items = Field(default_factory=list)
+    referrals: Items = Field(default_factory=list)
+    lifestyle_recommendations: Items = Field(default_factory=list)
+    patient_education: Text = NOT_MENTIONED
+    short_term_prognosis: Text = NOT_MENTIONED
+    long_term_prognosis: Text = NOT_MENTIONED
+    follow_up_owner: Item = NOT_MENTIONED
+    urgent_care: Text = NOT_MENTIONED
+    signing_date: Item = NOT_MENTIONED
     # AI-suggested over-the-counter medicines, with the disclaimer (or the reason there are none)
     suggested_medicines: Annotated[list[SuggestedMedicine], Field(max_length=10)] = Field(default_factory=list)
     suggestion_note: Annotated[str, Field(max_length=1000)] = ""
@@ -124,8 +178,11 @@ class PatientDetails(BaseModel):
     age: Annotated[str, Field(max_length=20)] = ""  # free text: "32", "8 months"
     sex: Annotated[str, Field(max_length=10)] = ""
     phone: Annotated[str, Field(max_length=30)] = ""
+    date_of_birth: Annotated[str, Field(max_length=30, exclude_if=lambda value: not value)] = ""
+    occupation: Annotated[str, Field(max_length=120, exclude_if=lambda value: not value)] = ""
+    requested_by: Annotated[str, Field(max_length=120, exclude_if=lambda value: not value)] = ""
 
-    @field_validator("name", "age", "phone")
+    @field_validator("name", "age", "phone", "date_of_birth", "occupation", "requested_by")
     @classmethod
     def tidy(cls, v: str) -> str:
         return " ".join(v.split())
@@ -147,6 +204,7 @@ class ClinicProfile(BaseModel):
     clinic_phone: Annotated[str, Field(max_length=60)] = ""
     clinic_email: Annotated[str, Field(max_length=120)] = ""
     doctor_name: Annotated[str, Field(max_length=120)] = ""
+    designation: Annotated[str, Field(max_length=120)] = ""
     qualifications: Annotated[str, Field(max_length=120)] = ""
     registration_number: Annotated[str, Field(max_length=60)] = ""
     medicine_suggestions: bool = True  # add AI-suggested over-the-counter medicines to new reports
@@ -161,6 +219,19 @@ class SessionOut(BaseModel):
     summary_reviewed: bool = False  # True once a clinician has saved or approved the note
     kind: str = "consultation"  # consultation (doctor and patient) | interview (patient and the avatar)
     patient: PatientDetails = Field(default_factory=PatientDetails)
+
+    def intake_transcript(self, max_segments: int | None = None) -> str:
+        """Keep the patient's original Hindi next to its reading aid. Edits supersede both."""
+        labels = {"assistant": "Assistant", "patient": "Patient"}
+        segments = self.segments if max_segments is None else self.segments[-max_segments:]
+        lines = []
+        for segment in segments:
+            original = segment.raw_text if segment.speaker == "patient" and not segment.edited else ""
+            original_hindi = any("\u0900" <= char <= "\u097f" for char in original)
+            translated = f" [English: {segment.translation}]" if segment.translation and not segment.edited else ""
+            source = f" [Original Hindi: {original}]" if original_hindi and original != segment.text else ""
+            lines.append(f"{labels.get(segment.speaker, 'Speaker')}: {segment.text}{translated}{source}")
+        return "\n".join(lines)
 
     @property
     def transcript(self) -> str:

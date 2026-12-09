@@ -10,7 +10,7 @@
 // - report word boundaries so the 3D avatar's lips move with the actual words.
 (() => {
   const PREFS_KEY = 'medscribe.voice.v1';
-  const DEFAULTS = { hi: { rate: 0.9, pitch: 1.05 }, en: { rate: 0.95, pitch: 1.02 } };
+  const DEFAULTS = { hi: { rate: 0.95, pitch: 1.0 }, en: { rate: 0.95, pitch: 1.02 } };
 
   const FEMALE = /lekha|swara|kalpana|kiyara|hindi|हिन्दी|veena|isha|tara|neerja|heera|sangeeta|kajal|aditi|raveena|ananya|female|samantha|karen|moira|tessa|serena|zira|susan|aria|jenny|sonia|libby|natasha|fiona|victoria|allison|ava|nicky/i;
   const MALE = /rishi|aman|ravi|hemant|prabhat|madhur|\bmale\b|daniel|alex|fred|arthur|oliver|thomas|guy|ryan|george|aaron|gordon|rocko|grandpa/i;
@@ -47,12 +47,13 @@
   }
 
   function ranked(voices, lang) {
-    return voices.filter((v) => score(v, lang) > -50).sort((a, b) => score(b, lang) - score(a, lang));
+    return voices.filter((v) => langOf(v).split('-')[0] === lang).sort((a, b) => score(b, lang) - score(a, lang));
   }
 
   function chosen(voices, lang) {
     const saved = prefs[lang]?.voice;
-    return (saved && voices.find((v) => v.name === saved)) || ranked(voices, lang)[0] || null;
+    const list = ranked(voices, lang);
+    return (saved && list.find((v) => v.name === saved)) || list[0] || null;
   }
 
   function settings(lang) {
@@ -89,48 +90,64 @@
 
   let speaking = null; // { cancelled }
 
-  function speakOne(textPart, lang, voice, opts, hooks) {
+  function speakOne(textPart, voice, opts, hooks, token) {
     return new Promise((resolve) => {
-      const u = new SpeechSynthesisUtterance(textPart);
-      u.lang = voice ? voice.lang : (lang === 'hi' ? 'hi-IN' : 'en-IN');
-      if (voice) u.voice = voice;
-      u.rate = opts.rate;
-      u.pitch = opts.pitch;
-      u.volume = 1;
-      let keepAlive = null;
-      const finish = () => { clearTimeout(guard); clearInterval(keepAlive); resolve(); };
-      // Some browsers never fire "end" (or stop silently): never hang the interview.
-      const guard = setTimeout(finish, 3000 + textPart.length * 150 / opts.rate);
-      u.onend = finish;
-      u.onerror = finish;
-      u.onboundary = (e) => { if (e.name === 'word' || e.name === undefined) hooks.onWord?.(e.charLength || 4); };
-      u.onstart = () => {
-        hooks.onStart?.();
-        // Chrome's network voices stop after ~15 s unless nudged; harmless elsewhere.
-        if (/google/i.test(voice?.name || '')) keepAlive = setInterval(() => { speechSynthesis.pause(); speechSynthesis.resume(); }, 10000);
+      const utterance = new SpeechSynthesisUtterance(textPart);
+      utterance.lang = voice.lang;
+      utterance.voice = voice;
+      utterance.rate = opts.rate;
+      utterance.pitch = opts.pitch;
+      let keepAlive;
+      const finish = (played) => {
+        clearTimeout(guard);
+        clearInterval(keepAlive);
+        utterance.onstart = utterance.onend = utterance.onerror = utterance.onboundary = null;
+        token.finish = null;
+        resolve(played);
       };
-      speechSynthesis.speak(u);
+      const guard = setTimeout(() => {
+        finish(false);
+        speechSynthesis.cancel();
+      }, 3000 + textPart.length * 150 / opts.rate);
+      token.finish = () => finish(false);
+      utterance.onend = () => finish(true);
+      utterance.onerror = () => finish(false);
+      utterance.onboundary = (event) => {
+        if (event.name === 'word' || event.name === undefined) hooks.onWord?.(event.charLength || 4);
+      };
+      utterance.onstart = () => {
+        hooks.onStart?.();
+        if (/google/i.test(voice.name)) {
+          keepAlive = setInterval(() => { speechSynthesis.pause(); speechSynthesis.resume(); }, 10000);
+        }
+      };
+      try { speechSynthesis.speak(utterance); } catch { finish(false); }
     });
   }
 
   async function speak(text, lang, hooks = {}) {
-    if (!supported()) { await new Promise((r) => setTimeout(r, Math.min(8000, text.length * 60))); return; }
     stop();
-    const token = { cancelled: false };
+    const token = { cancelled: false, finish: null };
     speaking = token;
-    const voices = await voicesReady();
-    const voice = chosen(voices, lang);
-    const opts = settings(lang);
-    for (const part of sentences(speakable(text, lang))) {
-      if (token.cancelled) break;
-      await speakOne(part, lang, voice, opts, hooks);
-      if (!token.cancelled) await new Promise((r) => setTimeout(r, 140)); // a natural breath between sentences
+    try {
+      const voice = chosen(await voicesReady(), lang);
+      if (!voice || token.cancelled) return false;
+      const opts = settings(lang);
+      for (const part of sentences(speakable(text, lang))) {
+        if (token.cancelled || !await speakOne(part, voice, opts, hooks, token)) return false;
+        if (!token.cancelled) await new Promise((resolve) => setTimeout(resolve, 140));
+      }
+      return !token.cancelled;
+    } finally {
+      if (speaking === token) speaking = null;
     }
-    if (speaking === token) speaking = null;
   }
 
   function stop() {
-    if (speaking) speaking.cancelled = true;
+    if (speaking) {
+      speaking.cancelled = true;
+      speaking.finish?.();
+    }
     speaking = null;
     if (supported()) speechSynthesis.cancel();
   }

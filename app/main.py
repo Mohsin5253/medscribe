@@ -38,7 +38,7 @@ from . import security
 from . import vocabulary as vocab
 from .cleanup import Cleaner, GroqCleaner
 from .config import Settings, get_settings
-from .hindi import GroqRenderer, NameSpeller, Renderer
+from .hindi import GroqRenderer, NameSpeller, Renderer, transliterate
 from .interview import (
     GroqInterviewer,
     Interviewer,
@@ -48,8 +48,9 @@ from .interview import (
     first_name,
     next_reply,
 )
-from .report import build_report, report_filename
+from .report import build_report, report_date, report_filename, report_markdown
 from .schemas import (
+    NOT_MENTIONED,
     AccountDelete,
     AuditEvent,
     ClinicalSummary,
@@ -85,8 +86,8 @@ VERSION = "2.1.0"
 INTERVIEW_NOTE = (
     "[This is a patient interview with an automated intake assistant before seeing the doctor. Lines starting "
     "'Assistant:' are the assistant's questions, not facts. Record only what the patient says. There was no "
-    "examination: do not diagnose. Set assessment to \"Pending clinician assessment\", plan to [] and "
-    "vitals_and_findings to [] unless the patient reports a measurement.]\n"
+    "examination or treatment decision. Set assessment to \"Pending clinician assessment\". Keep "
+    "patient-reported measurements in the history. Leave clinician findings, diagnosis and treatment fields empty.]\n"
 )
 
 
@@ -118,7 +119,7 @@ def interview_segmenter(settings: Settings) -> SpeechSegmenter:
         frame_ms=settings.vad_frame_ms,
         padding_ms=settings.vad_padding_ms,
         silence_ms=settings.vad_silence_ms,
-        min_speech_ms=settings.vad_min_speech_ms,
+        min_speech_ms=min(180, settings.vad_min_speech_ms),  # Keep brief Hindi answers like हाँ and नहीं.
         max_segment_s=28.0,
         min_segment_s=28.0,
         long_silence_ms=6000,
@@ -514,7 +515,7 @@ def create_app(
         if session.kind == "interview":
             p = session.patient
             who = ", ".join(x for x in [p.age and f"age {p.age}", p.sex] if x)
-            transcript = INTERVIEW_NOTE + (f"[Patient: {who}]\n" if who else "") + transcript
+            transcript = INTERVIEW_NOTE + (f"[Patient: {who}]\n" if who else "") + session.intake_transcript()
         try:
             summary = await run_in_threadpool(llm.summarize, transcript)
         except SummaryError as exc:
@@ -523,6 +524,28 @@ def create_app(
             log.exception("LLM call failed")
             status, message = provider_error_message(exc)
             raise HTTPException(status, message) from exc
+        if session.kind == "interview":
+            # An automated intake has no clinician exam or treatment decision. Keep reported history and
+            # let the clinician fill in these sections during review.
+            summary.date_of_birth = session.patient.date_of_birth or summary.date_of_birth
+            summary.occupation = session.patient.occupation or summary.occupation
+            summary.requested_by = session.patient.requested_by or summary.requested_by
+            summary.vital_signs = {}
+            summary.vitals_and_findings = []
+            summary.general_appearance = NOT_MENTIONED
+            summary.physical_examination = []
+            summary.mental_status = NOT_MENTIONED
+            summary.assessment = "Pending clinician assessment"
+            summary.icd_code = NOT_MENTIONED
+            summary.differential_diagnoses = []
+            summary.ruled_out_diagnoses = []
+            summary.clinical_reasoning = NOT_MENTIONED
+            if summary.reason_for_report.strip() in {"", NOT_MENTIONED}:
+                summary.reason_for_report = "Pre-consultation patient intake for clinician review."
+            summary.plan = []
+            summary.prescribed_medications = []
+        summary.report_date = report_date(settings.clinic_timezone)
+        summary.signing_date = NOT_MENTIONED
         if store.get_profile(user.id).medicine_suggestions:
             picked = await run_in_threadpool(suggest, get_chooser(), summary, session.patient, session.transcript)
             summary.suggested_medicines, summary.suggestion_note = picked.medicines, picked.note
@@ -562,7 +585,10 @@ def create_app(
                     spoken = await run_in_threadpool(name_speller.spell, first_name(session.patient.name))
                 p = session.patient
                 about = ", ".join(x for x in [p.sex, p.age and f"age {p.age}"] if x)
-                conversation = (f"[Patient: {about}]\n" if about else "") + session.transcript if asked else ""
+                conversation = ""
+                if asked:
+                    metadata = f"[Patient: {about}]\n" if about else ""
+                    conversation = metadata + session.intake_transcript(max_segments=32)
                 reply = await run_in_threadpool(
                     next_reply, get_interviewer() if asked else None, conversation,
                     max(0, len(asked) - 1), body.language, session.patient.name, trailing == 0, spoken,
@@ -634,7 +660,7 @@ def create_app(
         clinician = user.name or user.email
         lines = [heading, f"_Recorded {session.created_at} (UTC) by {clinician} · session {session.id}_", ""]
         if session.summary:
-            lines += [session.summary.to_markdown(reviewed=session.summary_reviewed), ""]
+            lines += [report_markdown(session, store.get_profile(user.id), clinician), ""]
         lines += ["# Transcript", ""]
         lines += [f"[{fmt_ts(s.start)}–{fmt_ts(s.end)}] {s.text}" for s in session.segments]
         return PlainTextResponse(
@@ -680,7 +706,10 @@ def create_app(
         # A Hindi interview: Whisper is locked to Hindi, and each answer is shown in English letters + English.
         hindi = interview and ws.query_params.get("lang") == "hi"
         # Interviews: the answer exactly as spoken, Whisper locked to the interview language, no AI polish.
-        language = ("hi" if hindi else "en") if interview else None
+        requested_language = ws.query_params.get("lang")
+        language = ("hi" if hindi else "en") if interview else (
+            requested_language if requested_language in {"hi", "en"} else None
+        )
         session_id = store.create_session(user.id, kind="interview" if interview else "consultation")
         store.audit(user.id, "recording_start", session_id, ip)
         log.info("Recording session %s started", session_id)
@@ -727,12 +756,18 @@ def create_app(
                 if not raw:
                     continue
                 if hindi:
-                    rendered = await run_in_threadpool(get_renderer().render, raw, prior)
+                    try:
+                        rendered = await run_in_threadpool(get_renderer().render, raw, prior)
+                        display, translation = rendered
+                    except Exception as exc:
+                        # Transliteration is optional. Preserve the answer even if the text provider is unavailable.
+                        log.warning("Hindi display rendering unavailable (%s)", type(exc).__name__)
+                        display, translation = transliterate(raw), ""
                     heard.append(raw)
                     del heard[:-40]
                     item = TranscriptSegment(start=round(seg.start, 2), end=round(seg.end, 2),
-                                             text=vocab.apply(rendered.roman, terms), raw_text=raw,
-                                             speaker=speaker, translation=rendered.english)
+                                             text=vocab.apply(display, terms), raw_text=raw,
+                                             speaker=speaker, translation=translation)
                     item.id = store.add_segment(session_id, item)
                     await send({"type": "segment", **item.model_dump()})
                     context.append(item.text)
@@ -744,7 +779,7 @@ def create_app(
                 item.id = store.add_segment(session_id, item)
                 await send({"type": "segment", **item.model_dump()})
                 text = first
-                if cleaner is not None and not interview:
+                if cleaner is not None and not interview and language != "hi":
                     polished = vocab.apply(await run_in_threadpool(cleaner.clean, first, prior, terms), terms)
                     # Skip the update if the clinician already corrected this line by hand.
                     if polished != first and store.update_segment_text(item.id, polished, expected=first):
@@ -819,6 +854,10 @@ def create_app(
     # ------------------------------------------------------------------ frontend
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "landing.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/app", include_in_schema=False)
+    def workspace() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/favicon.ico", include_in_schema=False)

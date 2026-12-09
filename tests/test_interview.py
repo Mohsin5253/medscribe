@@ -42,8 +42,24 @@ def test_urgent_symptoms_stop_the_interview_with_safety_advice():
 def test_interview_is_bounded_and_handles_silence():
     r = next_reply(Scripted(Turn(question="more?")), "Assistant: q\nPatient: a", MAX_FOLLOW_UPS, "en")
     assert r.done
+    last = next_reply(Scripted(Turn(urgent=True)), "Patient: I cannot breathe", MAX_FOLLOW_UPS, "en")
+    assert last.done and last.urgent
     r = next_reply(Scripted(Turn(question="more?")), "Assistant: q", 1, "hi", answered=False)
     assert not r.done and "phir se" in r.question and "फिर से" in r.speak and "again" in r.translation
+
+
+
+def test_premature_close_fills_a_missing_report_topic_but_respects_patient_stop():
+    conversation = "Assistant: When did this problem start?\nPatient: Four days ago and worse at night"
+    covered = ["timing", "symptom_detail", "medications", "medical_history"]
+    prematurely_done = Scripted(Turn(done=True, covered_topics=covered))
+    reply = next_reply(prematurely_done, conversation, 3, "hi")
+    assert not reply.done and reply.follow_ups == 4
+    assert "एलर्जी" in reply.speak
+    completed = Scripted(Turn(done=True, covered_topics=[*covered, "allergies"]))
+    assert next_reply(completed, conversation, 4, "hi").done
+    declined = Scripted(Turn(done=True, declined=True, covered_topics=[]))
+    assert next_reply(declined, conversation, 1, "en").done
 
 
 def test_hindi_follow_up_has_all_three_forms():
@@ -98,7 +114,10 @@ def test_full_interview_flow(fakes, store):
         assert "Patient: segment 1" in interviewer.conversations[0]
 
         _, summarizer = fakes
-        assert c.post(f"/api/sessions/{sid}/summary").status_code == 200
+        summary = c.post(f"/api/sessions/{sid}/summary")
+        assert summary.status_code == 200
+        assert summary.json()["assessment"] == "Pending clinician assessment"
+        assert summary.json()["prescribed_medications"] == [] and summary.json()["plan"] == []
         assert summarizer.last_transcript.startswith("[This is a patient interview")
         assert "Assistant: Hello Mohsin." in summarizer.last_transcript and "age 32, Male" in summarizer.last_transcript
 
@@ -187,9 +206,24 @@ def test_visit_time_in_clinic_timezone():
     assert _visit_time("2026-11-23T05:19:00+00:00", "Not/AZone").endswith("05:19 UTC")
 
 
+
+def test_intake_report_distinguishes_no_medicines_from_pending_clinical_work():
+    from app.report import report_markdown
+
+    patient = PatientDetails(name="Asha", date_of_birth="01/02/1981", occupation="Teacher", requested_by="City Clinic")
+    note = ClinicalSummary(history_status={"medications": "none_reported", "investigations": "unknown"})
+    draft = session(kind="interview", patient=patient, summary=note)
+    report = report_markdown(draft, ClinicProfile(), "Dr. A")
+    assert "01/02/1981" in report and "Teacher" in report and "City Clinic" in report
+    assert "Patient reports taking no current medications" in report
+    assert "Patient unsure of prior investigations" in report
+    assert "Not measured during intake" in report and "Pending clinician assessment" in report
+    assert "Pre-consultation patient intake for clinician review." in report
+
+
 def test_report_contents():
     pdf = build_report(session(summary_reviewed=True, patient=PatientDetails(name="Asha Rao")),
                        ClinicProfile(clinic_name="City Clinic", registration_number="DMC/123"), "Dr. A")
-    assert pdf.startswith(b"%PDF") and len(re.findall(rb"/Type /Page[^s]", pdf)) == 1
+    assert pdf.startswith(b"%PDF") and len(re.findall(rb"/Type /Page[^s]", pdf)) == 2
     empty = build_report(session(summary=None), ClinicProfile(), "Dr. A")  # no letterhead set: still renders
     assert empty.startswith(b"%PDF")

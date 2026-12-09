@@ -1,18 +1,8 @@
-"""Clinic report PDF.
-
-Layout follows the standards researched for the product:
-- NMC (India): letterhead with the doctor's name, recognised qualifications and registration number;
-  medicines by generic name in CAPITAL letters.
-- PRSB/NHS outpatient letter: patient demographics, attendance details, allergies and adverse
-  reactions (mandatory), clinical summary, history, diagnoses, plan, information given, safety alerts
-  and the person completing the record.
-- Academy of Medical Royal Colleges, "Please write to me" (2026): reason for visit, history, plan,
-  medicines, actions, clinic contact details, and a clear statement that AI helped write it and that
-  a clinician checked it.
-"""
+"""Render the medical report format as PDF or Markdown."""
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from datetime import datetime
@@ -31,7 +21,6 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
     BaseDocTemplate,
     Frame,
-    KeepTogether,
     PageTemplate,
     Paragraph,
     Spacer,
@@ -40,6 +29,8 @@ from reportlab.platypus import (
 )
 
 from .schemas import NOT_MENTIONED, ClinicalSummary, ClinicProfile, SessionOut
+
+FORMAT = json.loads((Path(__file__).resolve().parent.parent / "static" / "report-format.json").read_text())
 
 FONT_DIR = Path(__file__).resolve().parent / "fonts"
 pdfmetrics.registerFont(TTFont("NotoSans", str(FONT_DIR / "NotoSans-Regular.ttf")))
@@ -72,7 +63,7 @@ S = {
     "label": ParagraphStyle("label", fontName="NotoSans", fontSize=7.5, leading=9.5, textColor=MUTED),
     "value": ParagraphStyle("value", fontName="NotoSans-Bold", fontSize=10, leading=13, textColor=INK),
     "h": ParagraphStyle("h", fontName="NotoSans-Bold", fontSize=8.5, leading=11, textColor=BRAND, spaceBefore=6,
-                        spaceAfter=2),
+                        spaceAfter=3, keepWithNext=True),
     "body": ParagraphStyle("body", fontName="NotoSans", fontSize=10, leading=13.5, textColor=INK),
     "muted": ParagraphStyle("muted", fontName="NotoSans", fontSize=10, leading=13.5, textColor=MUTED),
     "cell": ParagraphStyle("cell", fontName="NotoSans", fontSize=9.5, leading=12, textColor=INK),
@@ -110,12 +101,19 @@ def _visit_time(created_at: str, tz: str = "UTC") -> str:
         when = datetime.fromisoformat(created_at)
     except ValueError:
         return created_at
-    try:
-        zone = ZoneInfo(tz)
-    except (ZoneInfoNotFoundError, ValueError):
-        zone = ZoneInfo("UTC")
-    local = when.astimezone(zone)
+    local = when.astimezone(_clinic_zone(tz))
     return local.strftime("%d %b %Y, %H:%M ") + (local.tzname() or tz)
+
+
+def _clinic_zone(tz: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo("UTC")
+
+
+def report_date(tz: str) -> str:
+    return datetime.now(_clinic_zone(tz)).strftime("%d/%m/%Y")
 
 
 class _Doc(BaseDocTemplate):
@@ -166,7 +164,7 @@ def _letterhead(profile: ClinicProfile, clinician: str) -> Table:
 
 
 def _title_row(session: SessionOut) -> Table:
-    title = "PRE-CONSULTATION REPORT" if session.kind == "interview" else "CONSULTATION REPORT"
+    title = "Medical Report"
     if session.summary_reviewed:
         pill_text, fg, bg = "REVIEWED BY CLINICIAN", BRAND, OK_BG
     else:
@@ -184,165 +182,192 @@ def _title_row(session: SessionOut) -> Table:
     return t
 
 
-def _patient_box(session: SessionOut, tz: str) -> Table:
-    p = session.patient
-    age_sex = " / ".join(x for x in [p.age and (p.age if not p.age.isdigit() else f"{p.age} y"), p.sex] if x) or "—"
-
-    def cell(label: str, value: str) -> list:
-        return [_p(label.upper(), "label"), _p(value or "—", "value")]
-
-    rows = [
-        [cell("Patient name", p.name), cell("Age / Sex", age_sex), cell("Phone", p.phone)],
-        [cell("Date of visit", _visit_time(session.created_at, tz)),
-         cell("Visit type", "Patient interview (AI intake)" if session.kind == "interview" else "Consultation"),
-         cell("Report ID", session.id[:8].upper())],
-    ]
-    w = (PAGE_W - 2 * MARGIN) / 3
-    t = Table(rows, colWidths=[w * 1.25, w * 0.95, w * 0.8])
-    t.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), SOFT), ("BOX", (0, 0), (-1, -1), 0.6, LINE),
-        ("ROUNDEDCORNERS", [6, 6, 6, 6]), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-    ]))
-    return t
+def _known(value: str) -> str:
+    return NOT_MENTIONED if _missing(value) else value.strip()
 
 
-def _section(title: str, body) -> list:
-    return [KeepTogether([_p(title.upper(), "h"), *(body if isinstance(body, list) else [body])])]
+def _contact(*parts: str) -> str:
+    return " · ".join(part for part in parts if part) or NOT_MENTIONED
 
 
-def _text(value: str, empty: str = NOT_MENTIONED) -> Paragraph:
-    return _p(empty, "muted") if _missing(value) else _p(value)
+def _report_values(session: SessionOut, profile: ClinicProfile, clinician: str) -> dict:
+    summary = session.summary or ClinicalSummary()
+    credentials = _contact(profile.designation, profile.qualifications,
+                           f"Reg. No. {profile.registration_number}" if profile.registration_number else "")
+    name = profile.doctor_name or clinician
+    patient = session.patient
+    return {
+        **summary.model_dump(),
+        "patient_name": patient.name,
+        "date_of_birth": patient.date_of_birth if _missing(summary.date_of_birth) else summary.date_of_birth,
+        "requested_by": patient.requested_by if _missing(summary.requested_by) else summary.requested_by,
+        "reason_for_report": ("Pre-consultation patient intake for clinician review."
+                              if session.kind == "interview" and _missing(summary.reason_for_report)
+                              else summary.reason_for_report),
+        "is_intake": session.kind == "interview",
+        "patient_case_number": (session.id.upper() if _missing(summary.patient_case_number)
+                                else summary.patient_case_number),
+        "demographics": " / ".join(filter(None, (
+            f"Age {patient.age}" if patient.age else "",
+            patient.sex,
+            patient.occupation if _missing(summary.occupation) else summary.occupation,
+        ))),
+        "treating_clinician": _contact(name, credentials if credentials != NOT_MENTIONED else ""),
+        "facility_contact": _contact(profile.clinic_address, profile.clinic_phone, profile.clinic_email),
+        "clinician_name": name,
+        "clinician_credentials": credentials,
+        "clinical_queries": _contact(profile.clinic_phone, profile.clinic_email),
+        "signature": "________________________________",
+    }
 
 
-def _bullets(items: list[str], empty: str = NOT_MENTIONED) -> list:
-    if not items:
-        return [_p(empty, "muted")]
-    return [Paragraph(f"• &nbsp;{escape(i)}", ParagraphStyle("b", parent=S["body"], leftIndent=10,
-                                                              firstLineIndent=-8)) for i in items]
+def _table_rows(kind: str, value, is_intake: bool = False) -> list[list[str]]:
+    if kind == "vitals":
+        return [
+            [label, value[key]["reading"] if key in value and not _missing(value[key]["reading"])
+             else ("Not measured during intake" if is_intake else NOT_MENTIONED), reference,
+             value.get(key, {}).get("flagged", "Not assessed")]
+            for key, label, reference in FORMAT["vitals"]
+        ]
+    if kind == "prescriptions":
+        return [[_known(row[key]) for key in ("name", "dose", "frequency", "duration")] for row in value]
+    rows = []
+    for row in value:
+        pending = row["result"].strip().casefold() == "pending"
+        expected, owner = _known(row["expected_date"]), _known(row["follow_up_owner"])
+        follow_up = _contact(
+            f"Expected {expected}" if pending or expected != NOT_MENTIONED else "",
+            f"Follow-up: {owner}" if pending or owner != NOT_MENTIONED else "",
+        )
+        fields = ("name", "date", "result", "reference_range", "flagged")
+        rows.append([*(_known(row[key]) for key in fields), follow_up])
+    return rows
 
 
-def _medications(summary: ClinicalSummary) -> list:
-    if not summary.medications:
-        return [_p(NOT_MENTIONED, "muted")]
-    rows = [[_p("MEDICINE (GENERIC NAME)", "th"), _p("DOSE", "th"), _p("FREQUENCY / DURATION", "th")]]
-    for m in summary.medications:
-        rows.append([_p(m.name.upper(), "cell_b"), _p("—" if _missing(m.dose) else m.dose, "cell"),
-                     _p("—" if _missing(m.frequency) else m.frequency, "cell")])
-    w = PAGE_W - 2 * MARGIN
-    t = Table(rows, colWidths=[w * 0.42, w * 0.2, w * 0.38], repeatRows=1)
-    t.setStyle(TableStyle([
-        ("LINEBELOW", (0, 0), (-1, 0), 0.8, LINE), ("LINEBELOW", (0, 1), (-1, -1), 0.4, LINE),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 4),
-        ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-    ]))
-    return [t]
+def _lines(kind: str, value) -> list[str]:
+    if kind == "meds":
+        return [f"{m['name']} — {_known(m['dose'])}, {_known(m['frequency'])}" for m in value]
+    if kind == "suggest":
+        return [
+            f"{m['name']}{' for ' + m['use'] if m['use'] else ''}: {m['dose']}"
+            + (f". Avoid if: {m['avoid']}" if m["avoid"] else "")
+            for m in value
+        ]
+    if isinstance(value, list):
+        return [_known(item) for item in value]
+    return [_known(value)]
 
 
-def _boxed(flowables: list, fg, bg) -> Table:
-    t = Table([[flowables]], colWidths=[PAGE_W - 2 * MARGIN])
-    t.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), bg), ("LINEBEFORE", (0, 0), (0, -1), 3, fg),
-        ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-        ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-    ]))
-    return t
+
+def _field_entries(key: str, kind: str, values: dict) -> list[str]:
+    entries = _lines(kind, values[key])
+    if kind == "suggest" or any(not _missing(entry) for entry in entries):
+        return entries
+    status = values["history_status"].get(key)
+    if status:
+        return [FORMAT["history_labels"][key][status]]
+    if values["is_intake"] and key in FORMAT["intake_defaults"]:
+        return [FORMAT["intake_defaults"][key]]
+    return ["Not recorded"]
+
+def _omit(key: str, kind: str, values: dict) -> bool:
+    if kind == "suggest":
+        return not values[key] and not values["suggestion_note"]
+    return not values[key] and (kind == "legacy" or key == "plan")
 
 
-def _allergies(summary: ClinicalSummary) -> list:
-    if not summary.allergies:
-        return [_p("No allergies mentioned. Confirm with the patient before prescribing.", "muted")]
-    return [_boxed([_p(f"• {a}", "alert") for a in summary.allergies], DANGER, DANGER_BG)]
+def _markdown_cell(value: str) -> str:
+    return value.replace("|", r"\|").replace("\n", " ")
 
 
-INFO = colors.HexColor("#1d4ed8")
-INFO_BG = colors.HexColor("#eef4ff")
+def report_markdown(session: SessionOut, profile: ClinicProfile, clinician: str) -> str:
+    values = _report_values(session, profile, clinician)
+    status = "reviewed by clinician" if session.summary_reviewed else "AI draft — review before use"
+    lines = [f"# {profile.clinic_name or 'Practice / Facility'}", "", f"## Medical Report ({status})", ""]
+    lines.extend(f"**{label}:** {_field_entries(key, kind, values)[0]}  " for key, label, kind in FORMAT["header"])
+    for heading, fields in FORMAT["sections"]:
+        lines += ["", f"### {heading}", ""]
+        for key, label, kind in fields:
+            if _omit(key, kind, values):
+                continue
+            if kind in FORMAT["tables"]:
+                columns = FORMAT["tables"][kind]
+                rows = _table_rows(kind, values[key], values["is_intake"])
+                if rows:
+                    lines += [f"**{label}**", "", "| " + " | ".join(columns) + " |",
+                              "| " + " | ".join(["---"] * len(columns)) + " |"]
+                    lines.extend("| " + " | ".join(map(_markdown_cell, row)) + " |" for row in rows)
+                    lines.append("")
+                    continue
+            entries = _field_entries(key, kind, values)
+            lines.append(f"**{label}:**" + (f" {entries[0]}  " if len(entries) == 1 else ""))
+            if len(entries) != 1:
+                if entries:
+                    lines += ["", *(f"- {item}" for item in entries), ""]
+                elif kind != "suggest":
+                    lines[-1] += f" {NOT_MENTIONED}  "
+            if kind == "suggest" and values["suggestion_note"]:
+                lines += ["", f"> {values['suggestion_note']}", ""]
+    return "\n".join(lines)
 
 
-def _suggestions(summary: ClinicalSummary) -> list:
-    """AI-suggested OTC medicines: a table plus the disclaimer, in a blue "information" box."""
-    inner: list = [_p("SUGGESTED MEDICINES · AI SUGGESTION, NOT A PRESCRIPTION", "info_h")]
-    if summary.suggested_medicines:
-        rows = [[_p("MEDICINE", "th"), _p("FOR", "th"), _p("TYPICAL ADULT DOSE", "th"), _p("AVOID IF", "th")]]
-        for m in summary.suggested_medicines:
-            rows.append([_p(m.name.upper(), "cell_b"), _p(m.use or "—", "cell"), _p(m.dose or "—", "cell"),
-                         _p(m.avoid or "—", "cell")])
-        w = PAGE_W - 2 * MARGIN - 20
-        t = Table(rows, colWidths=[w * 0.22, w * 0.2, w * 0.33, w * 0.25], repeatRows=1)
-        t.setStyle(TableStyle([
-            ("LINEBELOW", (0, 0), (-1, 0), 0.8, LINE), ("LINEBELOW", (0, 1), (-1, -2), 0.4, LINE),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 3),
-            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ]))
-        inner.append(t)
-    if summary.suggestion_note:
-        inner += [Spacer(1, 3), _p(summary.suggestion_note, "info")]
-    return [KeepTogether(_boxed(inner, INFO, INFO_BG))]
+def _field(label: str, value: str) -> Paragraph:
+    escaped = escape(value).replace("\n", "<br/>")
+    return Paragraph(f"<b>{escape(label)}:</b> {escaped}", S["body"])
 
 
-def _signature(profile: ClinicProfile, clinician: str, session: SessionOut) -> Table:
-    doctor = profile.doctor_name or clinician
-    reg = profile.registration_number or "____________"
-    left = [_p("Clinician", "label"), _p(doctor, "value"),
-            _p(" · ".join(x for x in [profile.qualifications, f"Reg. No. {reg}"] if x), "small")]
-    right = [_p("Signature & stamp", "label"), Spacer(1, 16), _p("Date: ____________________", "small")]
-    t = Table([[left, right]], colWidths=[(PAGE_W - 2 * MARGIN) * 0.55, (PAGE_W - 2 * MARGIN) * 0.45])
-    t.setStyle(TableStyle([
-        ("LINEABOVE", (0, 0), (-1, 0), 0.6, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("TOPPADDING", (0, 0), (-1, -1), 8), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-        ("LINEBELOW", (1, 0), (1, 0), 0, colors.white),
-    ]))
-    return t
+def _data_table(kind: str, rows: list[list[str]]) -> Table:
+    weights = {"vitals": [0.28, 0.23, 0.29, 0.20], "investigations": [0.20, 0.13, 0.21, 0.15, 0.12, 0.19],
+               "prescriptions": [0.31, 0.20, 0.26, 0.23]}
+    cells = [[_p(name, "th") for name in FORMAT["tables"][kind]]]
+    cells.extend([_p(cell, "cell") for cell in row] for row in rows)
+    width = PAGE_W - 2 * MARGIN - 12  # Default frame padding on both sides.
+    return Table(cells, colWidths=[width * part for part in weights[kind]], repeatRows=1, splitInRow=1,
+                 style=TableStyle([
+                     ("BACKGROUND", (0, 0), (-1, 0), SOFT),
+                     ("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE),
+                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                     ("TOPPADDING", (0, 0), (-1, -1), 3),
+                     ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                 ]))
+
+
+def _pdf_field(key: str, label: str, kind: str, values: dict) -> list:
+    if _omit(key, kind, values):
+        return []
+    if kind in FORMAT["tables"]:
+        rows = _table_rows(kind, values[key], values["is_intake"])
+        if rows:
+            return [_data_table(kind, rows), Spacer(1, 3)]
+    entries = _field_entries(key, kind, values)
+    if kind == "suggest":
+        return [_p(label, "info_h"), *[_p(entry, "info") for entry in entries],
+                *([_p(values["suggestion_note"], "info")] if values["suggestion_note"] else [])]
+    if not entries:
+        return [_field(label, NOT_MENTIONED)]
+    if len(entries) == 1:
+        return [_field(label, entries[0])]
+    return [_field(label, entries[0]), *[_p(f"• {entry}") for entry in entries[1:]]]
 
 
 def build_report(session: SessionOut, profile: ClinicProfile, clinician: str, tz: str = "UTC") -> bytes:
-    """Render the session's clinical note as an A4 PDF and return its bytes."""
-    summary = session.summary or ClinicalSummary()
-    reviewed = session.summary_reviewed
+    """Render the session's medical report as a paginated A4 PDF."""
+    values = _report_values(session, profile, clinician)
     footer = (
-        f"Confidential · {session.patient.name or 'Patient'} · Report {session.id[:8].upper()} · "
-        + ("AI-assisted, reviewed by the clinician" if reviewed else "AI draft: not valid until signed by a clinician")
+        f"Confidential · {session.patient.name or 'Patient'} · Case {values['patient_case_number']} · "
+        + ("AI-assisted, reviewed by clinician" if session.summary_reviewed else "AI draft · pending clinician review")
     )
     buf = BytesIO()
-    doc = _Doc(buf, footer, title=f"Report — {session.patient.name or session.id}", author=clinician,
-               subject="Clinical report", creator="MedScribe")
-    story: list = [_letterhead(profile, clinician), _title_row(session), _patient_box(session, tz), Spacer(1, 4)]
-
+    doc = _Doc(buf, footer, title=f"Medical Report — {session.patient.name or session.id}", author=clinician,
+               subject="Medical report", creator="MedScribe")
+    story: list = [_letterhead(profile, clinician), _title_row(session)]
+    for key, label, kind in FORMAT["header"]:
+        story.extend(_pdf_field(key, label, kind, values))
     if session.kind == "interview":
-        story.append(Spacer(1, 4))
-        story.append(_boxed([_p(
-            "Information in this report was told by the patient to an automated intake assistant before the "
-            "consultation. It is not a diagnosis or a prescription. The clinician completes the assessment and plan.",
-            "small")], WARN, WARN_BG))
-
-    assessment_empty = "Pending clinician assessment" if session.kind == "interview" else NOT_MENTIONED
-    story += _section("Reason for visit", _text(summary.chief_complaint))
-    story += _section("History of presenting illness", _text(summary.history_of_present_illness))
-    story += _section("Allergies & adverse reactions", _allergies(summary))
-    story += _section("Current medicines", _medications(summary))
-    story += _section("Past medical history", _bullets(summary.past_medical_history))
-    story += _section("Vitals & examination findings", _bullets(
-        summary.vitals_and_findings, "Not examined yet" if session.kind == "interview" else NOT_MENTIONED))
-    story += _section("Assessment / provisional diagnosis", _text(summary.assessment, assessment_empty))
-    story += _section("Plan & advice", _bullets(summary.plan, assessment_empty if session.kind == "interview"
-                                                 else NOT_MENTIONED))
-    story += _section("Follow-up", _text(summary.follow_up))
-    if summary.suggested_medicines or summary.suggestion_note:
-        story.append(Spacer(1, 6))
-        story += _suggestions(summary)
-    if summary.red_flags:
-        story.append(Spacer(1, 6))
-        story.append(KeepTogether(_boxed([_p("SAFETY ALERTS / RED FLAGS", "alert_h"),
-                                          *[_p(f"• {r}", "alert") for r in summary.red_flags]], DANGER, DANGER_BG)))
-    story.append(Spacer(1, 5))
-    story.append(_p(
-        "If symptoms get worse, or you develop chest pain, difficulty breathing, fainting, confusion or heavy "
-        "bleeding, seek emergency care immediately (call 112).", "small"))
-    story.append(Spacer(1, 8))
-    story.append(KeepTogether([_signature(profile, clinician, session), Spacer(1, 6), _p(
-        "This report was prepared with the help of AI from a recorded conversation"
-        + (" and has been reviewed by the clinician named above." if reviewed
-           else ". It must be checked by a clinician before it is used for any clinical decision."), "small")]))
+        story += [Spacer(1, 4), _p("Patient-reported information from an automated intake interview.", "small")]
+    for heading, fields in FORMAT["sections"]:
+        story.append(_p(heading, "h"))
+        for key, label, kind in fields:
+            story.extend(_pdf_field(key, label, kind, values))
     doc.build(story)
     return buf.getvalue()

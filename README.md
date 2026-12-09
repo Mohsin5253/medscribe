@@ -2,7 +2,7 @@
 
 MedScribe listens to a doctor–patient consultation in the browser, transcribes it live with
 **OpenAI Whisper large-v3** (hosted on Groq), proofreads the medical terms with a fast LLM, and
-turns the transcript into a structured **SOAP-style clinical note** with **gpt-oss-120b**.
+turns the transcript into a structured **medical report** with **gpt-oss-120b**.
 Each clinician has their own account, and their patients are visible only to them.
 
 ![MedScribe UI (sample session)](docs/screenshot.png)
@@ -43,26 +43,21 @@ Each clinician has their own account, and their patients are visible only to the
   classic "Thank you." / "Thanks for watching!" are dropped
 
 **Patient interview with a 3D assistant**
-- **A full 360° 3D model of the clinic's doctor:** generated from her photo by Microsoft TRELLIS
-  (image-to-3D, MIT licence), with her real photo projected onto the face (masked by its depth map) so the
-  front looks exactly like her. Drag to turn her all the way round; she turns back to the patient when
-  left alone or speaking. Her jaw opens with the words and she blinks. See `tools/make_model3d.py`
-- **Fallback, the doctor photo as a living 3D portrait:** the photo is
-  AI-upscaled (Swin2SR), given depth (Depth Anything V2) and face landmarks (MediaPipe), then rendered in
-  three.js as a depth-displaced surface, so she moves with real parallax, breathes, blinks, and her lips
-  part in time with each spoken word. Swap the photo with `tools/make_portrait.py your-photo.jpg` (a
-  front-facing photo, relaxed closed mouth). If WebGL is unavailable, a stylised 3D doctor is used
+- **A rigged 360° 3D clinician:** Microsoft Rocketbox’s Medical Female 02 is bundled as a GLB
+  with a poseable head and facial shapes for speech and blinking. Drag to rotate the clinician.
+  She turns back to the patient after release or when speaking. If WebGL is unavailable, the
+  interview displays a still render of the same character. [Asset source and conversion](https://shapeweld.com/free-vrm-models/rocketbox-medical-female-02) · [MIT license](static/clinician/LICENSE.md)
 - The assistant greets the patient by name, asks
-  **"What is happening to you?"**, then asks 2–4 focused follow-ups about whatever is still missing
-  (duration, severity, medicines, allergies, conditions). It blinks, breathes, tilts its head while
+  **"What is happening to you?"**, then asks up to nine focused follow-ups tied to the patient’s
+  complaint and missing report history. The last answer still gets checked before the interview closes. It blinks, breathes, tilts its head while
   listening and moves its lips as it speaks
 - The assistant is a **woman** throughout: a female 3D doctor, a female voice, and feminine Hindi grammar
-  for herself ("मैं पूछूँगी"). By default she speaks with the **browser's own voice, tuned**: the best
+  for herself ("मैं पूछूँगी"). When a Sarvam key is configured, the clinic voice is selected by default. Otherwise, the app uses a matching browser voice or captions. For the **browser voice**, the best
   installed female voice is picked per language (Edge "Swara/Neerja – Natural", Chrome "Google हिन्दी",
   Mac "Lekha"), speech goes sentence by sentence with natural pauses at a warmer pace for Hindi, numbers,
   units and the brand name are rewritten to be spoken correctly, and her lips move on each spoken word.
   Each clinic computer can choose the voice, speed and pitch (with a test button) in the interview form.
-  Optionally, `SARVAM_API_KEY` switches to Sarvam AI's neural voice (free-credit cap and disk cache included)
+  Configure `SARVAM_API_KEY` for the clinic voice, with a daily character limit and audio cache.
 - **Your exact words:** interview answers are transcribed **whole** (not cut at every pause) by Whisper
   large-v3, locked to the interview language, and shown exactly as spoken, with no AI rewording. In Hindi
   the English-letters line is a strict word-for-word transliteration, checked word for word, with a
@@ -104,13 +99,14 @@ Each clinician has their own account, and their patients are visible only to the
 - Nothing is suggested for patients under 18, in pregnancy or breastfeeding, or when warning signs were
   reported; the report says why instead. Conditions that need a diagnosis (such as urinary infection)
   get "please consult a doctor"
-- A blue "AI suggestion, not a prescription" box on the PDF carries the full disclaimer. The clinician can
+- An "AI suggestion, not a prescription" section in the PDF carries the full disclaimer. The clinician can
   edit or remove suggestions before sharing, or switch the feature off under *Account*
 
 **Clinical workflow**
-- Live transcript, then a SOAP note: chief complaint, HPI, history, medications (name, dose and
-  frequency), allergies, vitals, assessment, plan, follow-up and red flags. It is generated in JSON
-  mode and validated with Pydantic, with one automatic retry
+- Live transcript, then an eight-section medical report covering the purpose, patient history, clinical
+  findings, investigations, assessment, treatment, follow-up and clinician declaration. Vitals and
+  investigations have structured fields in the editor and tables in the PDF and Markdown exports.
+  Drafts are generated in JSON mode and validated with Pydantic, with one automatic retry.
 - Anti-hallucination prompt: the model only uses facts stated in the transcript ("Not mentioned" otherwise)
 - Clinician review: edit any field, then save it as *reviewed* or approve it unchanged. Drafts and
   reviewed notes are labelled everywhere, including the export
@@ -147,7 +143,7 @@ Browser (AudioWorklet)                    FastAPI server                        
 │                      │               │        ▼                             │   ┌──────────────────────┐
 │ live transcript   ◀──┼── segment ────┤ Whisper + prompt + context ──────────┼──▶│ whisper-large-v3-turbo│
 │ (raw, then polished) ◀─ seg_update ──┤ proofread (guarded) ─────────────────┼──▶│ gpt-oss-20b           │
-│ "Generate summary" ──┼──── POST ────▶│ SQLite (per-user) ──▶ SOAP note ─────┼──▶│ gpt-oss-120b (JSON)   │
+│ "Generate report" ──┼──── POST ────▶│ SQLite (per-user) ──▶ report ────────┼──▶│ gpt-oss-120b (JSON)   │
 └──────────────────────┘               └──────────────────────────────────────┘   └──────────────────────┘
 ```
 
@@ -176,8 +172,8 @@ cp .env.example .env             # then paste your GROQ_API_KEY into .env
 uvicorn app.main:create_app --factory --reload --port 8310
 ```
 
-Open http://localhost:8310, create an account, allow the microphone, click **Start recording**,
-speak, then **Stop** and **Generate summary**. The first account adopts any sessions recorded
+Open http://localhost:8310 and select **Open MedScribe** to reach the workspace at `/app`. Create an account, allow the microphone, click **Start recording**,
+speak, then **Stop** and **Generate report**. The first account adopts any sessions recorded
 by an older, single-user version of MedScribe.
 
 ### With Docker

@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+data/*.db*
+data/backups/
+data/voice-cache/
+.pytest_cache/
+.ruff_cache/
+
+# large downloaded datasets
+datasets/raw/
+tools/.cache/

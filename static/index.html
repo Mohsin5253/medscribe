@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MedScribe — Live Medical Transcription</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">✚</span>
+      <div>
+        <h1>MedScribe</h1>
+        <p>Live consultation transcription &amp; AI clinical notes</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div id="health" class="pill" role="status">Checking…</div>
+      <button id="account" class="ghost" hidden title="Account settings"></button>
+      <button id="logout" class="ghost" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <main class="layout" id="app">
+    <aside class="panel history" aria-label="Sessions">
+      <div class="panel-head">
+        <h2>Sessions</h2>
+        <button id="refresh" class="ghost icon" title="Refresh" aria-label="Refresh sessions">↻</button>
+      </div>
+      <div class="search">
+        <input id="search" type="search" placeholder="Search sessions…" aria-label="Search sessions" />
+      </div>
+      <ul id="sessions" class="sessions"></ul>
+    </aside>
+
+    <section class="panel transcript-panel" aria-label="Transcript">
+      <div class="panel-head">
+        <h2>Transcript</h2>
+        <div class="controls">
+          <span id="timer" class="timer" aria-label="Recording time">00:00</span>
+          <span id="status" class="status idle" role="status">Idle</span>
+          <button id="interviewBtn" class="ghost" title="The 3D assistant interviews the patient and writes the report">🩺 Patient interview</button>
+          <button id="record" class="primary">● Start recording</button>
+        </div>
+      </div>
+      <div class="session-bar" id="sessionBar" hidden>
+        <input id="pName" type="text" maxlength="120" placeholder="Patient name" aria-label="Patient name" class="grow" />
+        <input id="pAge" type="text" maxlength="20" placeholder="Age" aria-label="Patient age" class="short" />
+        <select id="pSex" aria-label="Patient sex"><option value="">Sex</option><option>Female</option><option>Male</option><option>Other</option></select>
+        <input id="title" type="text" maxlength="120" placeholder="Visit reason / title" aria-label="Session title" class="grow" />
+        <button id="deleteSession" class="ghost danger" title="Delete this session">Delete</button>
+      </div>
+      <div id="level" class="level" aria-hidden="true"><div id="levelBar"></div></div>
+      <div id="transcript" class="transcript" aria-live="polite">
+        <p class="placeholder">Press <b>Start recording</b> and speak naturally. Text appears after each pause; click any line to correct it.</p>
+      </div>
+    </section>
+
+    <section class="panel summary-panel" aria-label="Clinical summary">
+      <div class="panel-head">
+        <h2>Clinical summary <span id="noteBadge" class="badge" hidden></span></h2>
+        <div class="controls">
+          <button id="summarize" class="primary" disabled>Generate summary</button>
+          <button id="edit" class="ghost" disabled>Edit</button>
+          <button id="approve" class="ghost" disabled title="Mark the note as reviewed without changes">Approve</button>
+          <button id="copy" class="ghost" disabled>Copy</button>
+          <button id="pdf" class="ghost" disabled title="Clinic report, saved under the patient's name">⬇ PDF</button>
+          <button id="export" class="ghost" disabled>Export .md</button>
+        </div>
+      </div>
+      <p class="disclaimer" id="disclaimer">AI-generated draft. A clinician must review it before it is used in any record.</p>
+      <div id="summary" class="summary">
+        <p class="placeholder">The SOAP-style note will appear here after you stop recording and click <b>Generate summary</b>.</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="login" class="overlay" hidden>
+    <form id="loginForm" class="login-card" novalidate>
+      <span class="logo" aria-hidden="true">✚</span>
+      <h2 id="loginTitle">Sign in to MedScribe</h2>
+      <p id="loginIntro">Use the email and password for your MedScribe account.</p>
+      <label class="field" id="nameField" hidden>Full name <small>spelled exactly, so transcripts get it right</small>
+        <input id="name" type="text" autocomplete="name" maxlength="120" placeholder="Dr. Asha Rao" />
+      </label>
+      <label class="field">Email
+        <input id="email" type="email" autocomplete="username" maxlength="254" required />
+      </label>
+      <label class="field">Password
+        <input id="password" type="password" autocomplete="current-password" maxlength="200" required />
+      </label>
+      <label class="field" id="codeField" hidden>Invite code
+        <input id="signupCode" type="text" autocomplete="off" maxlength="200" />
+      </label>
+      <p id="loginError" class="error" role="alert"></p>
+      <button class="primary" type="submit" id="loginSubmit">Sign in</button>
+      <p class="switch" id="modeSwitch" hidden>
+        <span id="switchText">New to MedScribe?</span>
+        <button type="button" class="link" id="switchMode">Create an account</button>
+      </p>
+    </form>
+  </div>
+
+  <dialog id="accountDialog" class="dialog" aria-labelledby="accountTitle">
+    <div class="dialog-head">
+      <h2 id="accountTitle">Account</h2>
+      <button type="button" class="ghost icon" id="closeAccount" aria-label="Close">✕</button>
+    </div>
+    <p id="accountWho" class="muted"></p>
+
+    <form id="clinicForm" class="stack">
+      <h3>Clinic &amp; report letterhead</h3>
+      <p class="muted">Printed at the top of every PDF report. NMC rules require your registration number on
+        prescriptions and certificates.</p>
+      <div class="grid2">
+        <label class="field">Clinic name <input id="cName" maxlength="120" /></label>
+        <label class="field">Clinic phone <input id="cPhone" maxlength="60" /></label>
+        <label class="field span2">Address <input id="cAddress" maxlength="300" /></label>
+        <label class="field">Clinic email <input id="cEmail" maxlength="120" /></label>
+        <label class="field">Doctor name on reports <input id="cDoctor" maxlength="120" /></label>
+        <label class="field">Qualifications <input id="cQual" maxlength="120" placeholder="MBBS, MD (Medicine)" /></label>
+        <label class="field">Registration no. <input id="cReg" maxlength="60" placeholder="e.g. MMC 2018/04/1234" /></label>
+      </div>
+      <label class="consent"><input type="checkbox" id="cSuggest" />
+        Add AI-suggested over-the-counter medicines (with a "consult a doctor" disclaimer) to new reports.
+        Doses come from MedScribe's vetted list; nothing is suggested for children, pregnancy or warning signs.</label>
+      <p id="clinicMsg" class="error" role="alert"></p>
+      <button class="primary" type="submit">Save letterhead</button>
+    </form>
+
+    <form id="vocabForm" class="stack">
+      <h3>My vocabulary</h3>
+      <p class="muted">Names and terms MedScribe must always spell exactly: your name, colleagues, clinic,
+        brand names, uncommon drugs. One per line. Words you type when correcting a line are added here too.</p>
+      <p id="vocabName" class="muted"></p>
+      <textarea id="vocabTerms" rows="5" placeholder="Mohsin Ismail Sidhpurwala&#10;Apollo Clinic&#10;Telmisartan"
+        aria-label="Vocabulary, one term per line"></textarea>
+      <p id="vocabMsg" class="error" role="alert"></p>
+      <button class="primary" type="submit">Save vocabulary</button>
+    </form>
+
+    <form id="passwordForm" class="stack">
+      <h3>Change password</h3>
+      <label class="field">Current password
+        <input id="currentPassword" type="password" autocomplete="current-password" required maxlength="200" />
+      </label>
+      <label class="field">New password <small>at least 10 characters</small>
+        <input id="newPassword" type="password" autocomplete="new-password" required minlength="10" maxlength="200" />
+      </label>
+      <p id="passwordMsg" class="error" role="alert"></p>
+      <button class="primary" type="submit">Update password</button>
+    </form>
+
+    <section class="stack">
+      <h3>Recent activity</h3>
+      <p class="muted">Every sign-in, recording, view, export and change to your notes is logged.</p>
+      <ul id="auditList" class="audit"></ul>
+    </section>
+
+    <form id="deleteForm" class="stack danger-zone">
+      <h3>Delete account</h3>
+      <p class="muted">Permanently deletes your account and every session, transcript and note in it.</p>
+      <label class="field">Password
+        <input id="deletePassword" type="password" autocomplete="current-password" required maxlength="200" />
+      </label>
+      <p id="deleteMsg" class="error" role="alert"></p>
+      <button class="ghost danger" type="submit">Delete my account and data</button>
+    </form>
+  </dialog>
+
+  <div id="interview" class="interview" hidden role="dialog" aria-modal="true" aria-labelledby="ivTitle">
+    <div class="iv-card">
+      <div class="iv-stage">
+        <div id="ivAvatar" class="iv-avatar"></div>
+        <p id="ivCaption" class="iv-caption" aria-live="polite"></p>
+        <div class="iv-status">
+          <span id="ivState" class="iv-state">Ready</span>
+          <div class="level iv-level" aria-hidden="true"><div id="ivLevel"></div></div>
+        </div>
+      </div>
+      <div class="iv-side">
+        <div class="iv-head">
+          <h2 id="ivTitle">Patient interview</h2>
+          <button type="button" id="ivClose" class="ghost icon" aria-label="Close">✕</button>
+        </div>
+
+        <form id="ivForm" class="iv-step" novalidate>
+          <p class="muted">The assistant asks the patient what is happening, a few follow-up questions, and then
+            prepares a pre-consultation report for the doctor.</p>
+          <label class="field">Patient name <small>as it should appear on the report</small>
+            <input id="ivName" maxlength="120" autocomplete="off" required /></label>
+          <div class="grid3">
+            <label class="field">Age <input id="ivAge" maxlength="20" autocomplete="off" /></label>
+            <label class="field">Sex
+              <select id="ivSex"><option value="">—</option><option>Female</option><option>Male</option><option>Other</option></select></label>
+            <label class="field">Phone <input id="ivPhone" maxlength="30" autocomplete="off" /></label>
+          </div>
+          <fieldset class="lang">
+            <legend>Language</legend>
+            <label><input type="radio" name="ivLang" value="en" checked /> English</label>
+            <label><input type="radio" name="ivLang" value="hi" /> हिन्दी (Hindi)</label>
+          </fieldset>
+          <details class="voice-box" id="ivVoiceBox">
+            <summary>Assistant's voice <span id="ivVoiceName" class="muted small"></span></summary>
+            <label class="field">Voice on this computer
+              <select id="ivVoice"></select></label>
+            <div class="grid2">
+              <label class="field">Speed <input id="ivRate" type="range" min="0.7" max="1.2" step="0.05" /></label>
+              <label class="field">Pitch <input id="ivPitch" type="range" min="0.8" max="1.3" step="0.05" /></label>
+            </div>
+            <button type="button" id="ivTest" class="ghost">▶ Test voice</button>
+            <p id="ivVoiceTip" class="tip"></p>
+          </details>
+          <label class="consent"><input type="checkbox" id="ivConsent" />
+            The patient agrees to this conversation being recorded, transcribed and summarised with AI for the doctor.</label>
+          <p id="ivError" class="error" role="alert"></p>
+          <button class="primary big" type="submit">Start interview</button>
+        </form>
+
+        <div id="ivLive" class="iv-step" hidden>
+          <div id="ivChat" class="iv-chat" aria-live="polite"></div>
+          <div class="iv-actions">
+            <button type="button" id="ivDone" class="primary big" disabled>I've finished answering</button>
+            <button type="button" id="ivEnd" class="ghost">End interview</button>
+          </div>
+          <p class="muted small">Speak after the assistant finishes. Pause for two seconds when you are done, or press the button.</p>
+        </div>
+
+        <div id="ivResult" class="iv-step" hidden>
+          <div id="ivUrgent" class="iv-urgent" hidden role="alert">
+            <b>Urgent:</b> the patient described symptoms that may need emergency care. Please see them now.
+          </div>
+          <p id="ivResultText" class="iv-result"></p>
+          <div class="iv-actions">
+            <button type="button" id="ivPdf" class="primary big" disabled>⬇ Download PDF report</button>
+            <button type="button" id="ivOpen" class="ghost">Review &amp; edit note</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+
+  <script src="/static/voice.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

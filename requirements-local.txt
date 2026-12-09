@@ -1,0 +1,3 @@
+# Only for STT_PROVIDER=local (Whisper on this machine; needs an NVIDIA GPU to keep up with large models)
+-r requirements.txt
+faster-whisper>=1.0.3

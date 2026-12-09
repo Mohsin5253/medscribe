@@ -1,0 +1,9 @@
+# HTTPS for MedScribe. Caddy gets a Let's Encrypt certificate for $DOMAIN and proxies WebSockets natively.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy medscribe:8000
+	log {
+		output stdout
+		format console
+	}
+}

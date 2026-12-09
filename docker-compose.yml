@@ -1,0 +1,15 @@
+# Local development / single machine:  docker compose up --build   ->  http://localhost:8310
+# For a public deployment with HTTPS use deploy/docker-compose.prod.yml instead.
+services:
+  medscribe:
+    build: .
+    ports:
+      - "8310:8000"
+    env_file: .env
+    volumes:
+      - ./data:/app/data        # accounts, sessions and backups survive restarts
+      - whisper-models:/models  # only used with STT_PROVIDER=local
+    restart: unless-stopped
+
+volumes:
+  whisper-models:

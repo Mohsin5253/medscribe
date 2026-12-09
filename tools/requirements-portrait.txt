@@ -1,0 +1,6 @@
+# Only for tools/make_portrait.py (preparing the interview portrait), not for running MedScribe.
+torch
+transformers
+mediapipe
+pillow
+numpy

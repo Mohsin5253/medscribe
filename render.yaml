@@ -1,0 +1,27 @@
+# Render Blueprint: one free Docker web service built from the Dockerfile.
+# Secrets are never stored here: Render asks for the `sync: false` values in its dashboard.
+#
+# Free-tier limits to know about: the service sleeps after 15 minutes without traffic (about a minute to
+# wake), and its disk is wiped on every restart or deploy, so accounts, transcripts and notes are lost.
+# That is fine for a demo; for real patients use a server with a persistent disk (see README, "Deploying").
+services:
+  - type: web
+    name: medscribe
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: SIGNUP_CODE        # invite-only: people need this code to create an account
+        sync: false
+      - key: SARVAM_API_KEY     # optional: natural Hindi voice for the interview assistant
+        sync: false
+      - key: COOKIE_SECURE      # Render serves HTTPS
+        value: "true"
+      - key: FORWARDED_ALLOW_IPS  # trust Render's proxy for the client address and https scheme
+        value: "*"
+      - key: PORT               # the Dockerfile listens on 8000, not Render's default 10000
+        value: "8000"
+      - key: STT_PROVIDER
+        value: groq

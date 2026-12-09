@@ -291,3 +291,5 @@ button.big { padding: 12px 18px; font-size: 15px; font-weight: 600; }
 .iv-audio-status { color: var(--muted); font-size: 12px; }
 .iv-audio-status:empty { display: none; }
 .logo[href] { text-decoration: none; }
+
+.login-remember { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }

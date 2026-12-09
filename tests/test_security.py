@@ -58,6 +58,31 @@ def test_login_logout_cycle(anon_client):
     assert c.get("/api/sessions").status_code == 200
 
 
+
+def test_remembered_login_survives_reopening_the_account_database(fakes, tmp_path):
+    from app.storage import Store
+
+    db = str(tmp_path / "medscribe.db")
+    with build_client(fakes, Store(db), session_hours=12, remembered_session_hours=720) as c:
+        response = sign_up(c)
+        assert "Max-Age=43200" in response.headers["set-cookie"]
+        c.post("/api/logout")
+        response = c.post("/api/login", json={
+            "email": "doctor@example.com", "password": PASSWORD, "remember_me": True,
+        })
+        assert response.status_code == 200
+        assert "Max-Age=2592000" in response.headers["set-cookie"]
+        token = c.cookies.get(COOKIE_NAME)
+
+    with build_client(fakes, Store(db)) as reopened:
+        reopened.cookies.set(COOKIE_NAME, token)
+        assert reopened.get("/api/me").json()["email"] == "doctor@example.com"
+        assert reopened.post("/api/logout").status_code == 200
+        reopened.cookies.set(COOKIE_NAME, token)
+        assert reopened.get("/api/me").status_code == 401
+        assert login(reopened).status_code == 200
+
+
 def test_logout_revokes_the_token_server_side(anon_client):
     c = anon_client
     sign_up(c)

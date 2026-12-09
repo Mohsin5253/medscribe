@@ -86,18 +86,21 @@
   </main>
 
   <div id="login" class="overlay" hidden>
-    <form id="loginForm" class="login-card" novalidate>
+    <form id="loginForm" class="login-card" method="post" novalidate>
       <a class="logo" href="/" aria-label="MedScribe home">✚</a>
       <h2 id="loginTitle">Sign in to MedScribe</h2>
       <p id="loginIntro">Use the email and password for your MedScribe account.</p>
       <label class="field" id="nameField" hidden>Full name <small>spelled exactly, so transcripts get it right</small>
-        <input id="name" type="text" autocomplete="name" maxlength="120" placeholder="Dr. Asha Rao" />
+        <input id="name" name="name" type="text" autocomplete="name" maxlength="120" placeholder="Dr. Asha Rao" />
       </label>
       <label class="field">Email
-        <input id="email" type="email" autocomplete="username" maxlength="254" required />
+        <input id="email" name="username" type="email" autocomplete="username" maxlength="254" required />
       </label>
       <label class="field">Password
-        <input id="password" type="password" autocomplete="current-password" maxlength="200" required />
+        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="200" required />
+      </label>
+      <label class="login-remember">
+        <input id="rememberMe" type="checkbox" checked /> Keep me signed in on this device
       </label>
       <p id="loginError" class="error" role="alert"></p>
       <button class="primary" type="submit" id="loginSubmit">Sign in</button>

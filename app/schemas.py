@@ -290,12 +290,14 @@ Password = Annotated[str, Field(max_length=200)]
 class LoginRequest(BaseModel):
     email: Email
     password: Password
+    remember_me: bool = False
 
 
 class SignupRequest(BaseModel):
     email: Email
     password: Annotated[str, Field(min_length=10, max_length=200)]
     name: Annotated[str, Field(max_length=120)] = ""
+    remember_me: bool = False
 
     @field_validator("email")
     @classmethod

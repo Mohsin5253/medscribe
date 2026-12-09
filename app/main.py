@@ -315,13 +315,14 @@ def create_app(
         """The clinician's own name plus their saved vocabulary, spelled exactly as they wrote it."""
         return vocab.normalize(vocab.name_terms(user.name) + store.get_vocabulary(user.id))
 
-    def set_auth_cookie(response: Response, user: User) -> None:
+    def set_auth_cookie(response: Response, user: User, remember_me: bool) -> None:
         token = security.new_token()
-        store.create_auth_session(security.token_hash(token), user.id, settings.session_hours)
+        hours = settings.remembered_session_hours if remember_me else settings.session_hours
+        store.create_auth_session(security.token_hash(token), user.id, hours)
         response.set_cookie(
             security.COOKIE_NAME,
             token,
-            max_age=settings.session_hours * 3600,
+            max_age=hours * 3600,
             httponly=True,
             samesite="strict",
             secure=settings.cookie_secure,
@@ -348,7 +349,7 @@ def create_app(
         user = store.create_user(body.email, body.name, security.hash_password(body.password))
         if user is None:
             raise HTTPException(409, "An account with this email already exists. Sign in instead.")
-        set_auth_cookie(response, user)
+        set_auth_cookie(response, user, body.remember_me)
         audit(request, user.id, "signup")
         log.info("New account %s", user.id)
         return user
@@ -369,7 +370,7 @@ def create_app(
             raise HTTPException(401, "Incorrect email or password")
         user = found[0]
         login_limiter.reset(f"email:{email}")
-        set_auth_cookie(response, user)
+        set_auth_cookie(response, user, body.remember_me)
         audit(request, user.id, "login")
         return user
 
@@ -380,7 +381,8 @@ def create_app(
             store.delete_auth_session(security.token_hash(token))
         if request.state.user:
             audit(request, request.state.user.id, "logout")
-        response.delete_cookie(security.COOKIE_NAME, path="/")
+        response.delete_cookie(security.COOKIE_NAME, path="/", httponly=True,
+                               secure=settings.cookie_secure, samesite="strict")
         return {"authenticated": False}
 
     @app.get("/api/me")

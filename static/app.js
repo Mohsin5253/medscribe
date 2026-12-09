@@ -11,7 +11,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     search: $('search'), health: $('health'), logout: $('logout'), sessionBar: $('sessionBar'), title: $('title'),
     deleteSession: $('deleteSession'), noteBadge: $('noteBadge'), disclaimer: $('disclaimer'),
     login: $('login'), loginForm: $('loginForm'), loginError: $('loginError'), toasts: $('toasts'),
-    email: $('email'), password: $('password'), name: $('name'), nameField: $('nameField'),
+    email: $('email'), password: $('password'), rememberMe: $('rememberMe'), name: $('name'), nameField: $('nameField'),
     loginTitle: $('loginTitle'), loginIntro: $('loginIntro'), loginSubmit: $('loginSubmit'),
     modeSwitch: $('modeSwitch'), switchText: $('switchText'), switchMode: $('switchMode'),
     account: $('account'), accountDialog: $('accountDialog'), closeAccount: $('closeAccount'), accountWho: $('accountWho'),
@@ -87,7 +87,9 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     const body = type.includes('json') ? await res.json() : await res.text();
     if (!res.ok) {
       const detail = typeof body === 'object' && body ? body.detail : body;
-      throw new Error(typeof detail === 'string' ? detail : res.statusText || `HTTP ${res.status}`);
+      const error = new Error(typeof detail === 'string' ? detail : res.statusText || `HTTP ${res.status}`);
+      error.status = res.status;
+      throw error;
     }
     return body;
   }
@@ -102,7 +104,7 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     els.loginTitle.textContent = signupMode ? 'Create your MedScribe account' : 'Sign in to MedScribe';
     els.loginIntro.textContent = signupMode
       ? 'Your sessions are private to your account.'
-      : 'Use the email and password for your MedScribe account.';
+      : 'Use your existing account. Your browser can save and autofill your password.';
     els.loginSubmit.textContent = signupMode ? 'Create account' : 'Sign in';
     els.password.autocomplete = signupMode ? 'new-password' : 'current-password';
     els.password.placeholder = signupMode ? 'At least 10 characters' : '';
@@ -145,6 +147,16 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
 
   els.switchMode.onclick = () => { setSignupMode(!signupMode); (signupMode ? els.name : els.email).focus(); };
 
+  function offerBrowserPasswordSave(email, password, remember) {
+    if (!remember || !window.PasswordCredential || !navigator.credentials?.store) return;
+    try {
+      const credential = new window.PasswordCredential({ id: email, password });
+      void navigator.credentials.store(credential).catch(() => {});
+    } catch {
+      // Standard autocomplete fields still work without the Credential Management API.
+    }
+  }
+
   els.loginForm.onsubmit = async (e) => {
     e.preventDefault();
     els.loginError.textContent = '';
@@ -152,29 +164,53 @@ const reportFormat = await fetch('/static/report-format.json').then((response) =
     if (!email || !password) { els.loginError.textContent = 'Enter your email and password.'; return; }
     if (signupMode && password.length < 10) { els.loginError.textContent = 'Use a password of at least 10 characters.'; return; }
     els.loginSubmit.disabled = true;
+    const registering = signupMode;
+    const remember = els.rememberMe.checked;
     try {
-      const user = signupMode
-        ? await api('/api/signup', json({ email, password, name: els.name.value.trim() }))
-        : await api('/api/login', json({ email, password }));
+      const credentials = { email, password, remember_me: remember };
+      const user = registering
+        ? await api('/api/signup', json({ ...credentials, name: els.name.value.trim() }))
+        : await api('/api/login', json(credentials));
+      offerBrowserPasswordSave(user.email, password, remember);
       els.password.value = '';
+      setSignupMode(false);
       signedIn(user);
       clearSession();
       loadSessions();
-      if (signupMode) toast('Welcome to MedScribe. Press Start recording to begin.', 'info', 4000);
-    } catch (err) { els.loginError.textContent = err.message; }
+      if (registering) toast('Welcome to MedScribe. Press Start recording to begin.', 'info', 4000);
+    } catch (err) {
+      if (registering && err.status === 409) {
+        setSignupMode(false);
+        els.password.value = '';
+        els.password.focus();
+      }
+      els.loginError.textContent = err.message;
+    }
     finally { els.loginSubmit.disabled = false; }
   };
 
   els.logout.onclick = async () => {
     if (rec) return toast('Stop the recording before signing out.', 'info');
     if (editing && !confirm('Discard your unsaved edits to the note?')) return;
-    await api('/api/logout', { method: 'POST' }).catch(() => {});
-    clearSession();
+    els.logout.disabled = true;
+    try {
+      await api('/api/logout', { method: 'POST' });
+    } catch (error) {
+      report(error);
+      els.logout.disabled = false;
+      return;
+    }
+    me = null;
+    clinicProfile = {};
     sessionsCache = [];
     els.sessions.replaceChildren();
-    setSignupMode(false);
-    showLogin();
+    clearSession();
+    location.replace('/');
   };
+
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) location.reload();
+  });
 
   // ---------------------------------------------------------------- account
   const ACTIONS = {

@@ -202,6 +202,11 @@ docker compose up --build        # http://localhost:8310
    to encrypted storage.
 5. Use full-disk or volume encryption on the server, because `data/medscribe.db` holds every transcript and note.
 
+The free Render blueprint is for demos. Render clears its local SQLite files on restart, spin-down,
+or redeploy. For an existing paid Render service, mount a persistent disk at `/app/data` and keep
+`DATABASE_PATH=/app/data/medscribe.db`. Use a backup to restore any existing data onto a new disk.
+For local development or self-hosting, the Docker Compose setup already uses a persistent data volume.
+
 Run one app container. Live recordings are tracked in the process, and SQLite comfortably serves
 hundreds of clinicians on one server. See the roadmap for scaling beyond that.
 
@@ -226,7 +231,8 @@ All settings come from environment variables (see `.env.example`).
 | `VAD_MIN_SEGMENT_S` | `3.0` | Shorter phrases wait (up to `VAD_LONG_SILENCE_MS`, 1500) for more speech |
 | `VAD_AGGRESSIVENESS` | `2` | 0–3; raise it in noisy rooms |
 | `ALLOW_SIGNUP` | `true` | `false` closes registration |
-| `SESSION_HOURS` | `12` | Sign-in lifetime |
+| `SESSION_HOURS` | `12` | Standard sign-in lifetime in hours |
+| `REMEMBERED_SESSION_HOURS` | `720` | Lifetime in hours when Keep me signed in is selected |
 | `COOKIE_SECURE` | `false` | `true` over HTTPS (set automatically by the production Compose file) |
 | `ALLOWED_ORIGINS` | — | Extra origins allowed to call the API (e.g. a proxy on another host) |
 | `MAX_SESSION_MINUTES` | `120` | A recording stops after this long |

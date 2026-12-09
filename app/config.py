@@ -1,6 +1,7 @@
 """Application settings, loaded from environment variables or a .env file."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -56,11 +57,12 @@ class Settings(BaseSettings):
     vad_max_segment_s: float = 25.0  # force-close very long segments
 
     # Storage
-    database_path: str = "data/medscribe.db"
+    database_path: str = str(Path(__file__).resolve().parent.parent / "data" / "medscribe.db")
 
     # Accounts and security
     allow_signup: bool = True  # anyone can create an account
     session_hours: int = 12  # sign-in lifetime (one clinic day)
+    remembered_session_hours: int = 720  # 30 days when keeping a device signed in
     allowed_origins: str = ""  # extra comma-separated origins (e.g. behind a proxy with a different host)
     cookie_secure: bool = False  # set true when served over HTTPS
     max_session_minutes: int = 120  # a recording is stopped after this long
